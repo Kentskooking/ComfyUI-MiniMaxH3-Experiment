@@ -1,8 +1,10 @@
 import itertools
+import logging
 import math
 
 import torch
 
+import comfy.model_management
 import comfy.samplers
 import comfy.utils
 
@@ -11,10 +13,11 @@ from ..conditioning.overlap_conditioning import average_conditioning
 
 
 class H3MaskedGuider(comfy.samplers.CFGGuider):
-    def set_conds(self, conditioning, mask_space, blend_mode="predictions", overlap_mix=1.0):
+    def set_conds(self, conditioning, mask_space, blend_mode="predictions", overlap_mix=1.0, mask_cache_mb=256):
         self.mask_space = mask_space
         self.blend_mode = blend_mode
         self.overlap_mix = overlap_mix
+        self.mask_cache_mb = mask_cache_mb
         self.condition_count = len(conditioning)
         self.overlap_pairs = []
         if blend_mode == "embedding_overlap":
@@ -45,21 +48,45 @@ class H3MaskedGuider(comfy.samplers.CFGGuider):
             cond.pop("set_area_to_bounds", None)
             prepared.append(cond)
         self.conds["positive"] = prepared
+        self.mask_cache = None
+        self.mask_cache_bytes = 0
+        self.mask_cache_hits = 0
+        self.mask_cache_limit = max(0, int(self.mask_cache_mb)) * 1024 * 1024
         try:
+            if self.mask_cache_limit:
+                spare = max(0, comfy.model_management.get_free_memory(device) - comfy.model_management.minimum_inference_memory())
+                self.mask_cache_limit = min(self.mask_cache_limit, int(spare // 4))
             return super().inner_sample(noise, latent_image, device, sampler, sigmas, denoise_mask, callback, disable_pbar, seed, latent_shapes=latent_shapes)
         finally:
             self.conds["positive"] = original
+            if self.mask_cache is not None:
+                logging.info("[H3 masked] Mask cache: %.1f MiB, %d reuses.",
+                             self.mask_cache_bytes / (1024 * 1024), self.mask_cache_hits)
+            self.mask_cache = None
+            self.mask_cache_bytes = 0
+            self.mask_cache_hits = 0
+            self.mask_cache_limit = 0
 
-    def predict_noise(self, x, timestep, model_options={}, seed=None):
-        total = torch.zeros_like(x)
-        count = torch.zeros_like(x)
+    def mask_weights(self, x, timestep):
         conditions = self.conds["positive"]
+        key = None
+        if self.mask_cache_limit:
+            active = tuple(not (("timestep_start" in c and timestep[0] > c["timestep_start"]) or
+                                ("timestep_end" in c and timestep[0] < c["timestep_end"]))
+                           for c in conditions[:self.condition_count])
+            key = (tuple(x.shape), x.device, x.dtype, active)
+            if self.mask_cache is not None and self.mask_cache[0] == key:
+                self.mask_cache_hits += 1
+                return self.mask_cache[1]
+            self.mask_cache = None
+            self.mask_cache_bytes = 0
+
         if self.blend_mode == "embedding_overlap":
             regions = [comfy.samplers.get_area_and_mult(c, x, timestep) for c in conditions[:self.condition_count]]
             weights = [r.mult if r is not None else torch.zeros_like(x) for r in regions]
             if self.condition_count == 2:
                 shared = torch.minimum(*weights) * self.overlap_mix
-                contributions = zip(conditions, (weights[0] - shared, weights[1] - shared, 2 * shared))
+                contributions = enumerate((weights[0] - shared, weights[1] - shared, 2 * shared))
             else:
                 weight_sum = sum(weights)
                 remaining = [w.clone() for w in weights]
@@ -72,13 +99,30 @@ class H3MaskedGuider(comfy.samplers.CFGGuider):
                     remaining[i].sub_(shared)
                     remaining[j].sub_(shared)
                     pair_weights.append(2 * shared)
-                contributions = zip(conditions, [*(w.clamp_min_(0) for w in remaining), *pair_weights])
+                contributions = enumerate([*(w.clamp_min_(0) for w in remaining), *pair_weights])
         else:
             regions = [comfy.samplers.get_area_and_mult(c, x, timestep) for c in conditions]
-            contributions = ((c, r.mult) for c, r in zip(conditions, regions) if r is not None)
-        for cond, weight in contributions:
-            if self.blend_mode == "embedding_overlap" and not bool(weight.any()):
-                continue
+            contributions = ((i, r.mult) for i, r in enumerate(regions) if r is not None)
+        contributions = tuple((i, weight) for i, weight in contributions
+                              if self.blend_mode != "embedding_overlap" or bool(weight.any()))
+        count = torch.zeros_like(x)
+        for _, weight in contributions:
+            count.add_(weight)
+        covered = count != 0
+        denominator = torch.where(covered, count, 1)
+        result = contributions, covered, denominator
+        size = sum(t.numel() * t.element_size() for t in [*(w for _, w in contributions), covered, denominator])
+        if key is not None and size <= self.mask_cache_limit:
+            self.mask_cache = key, result
+            self.mask_cache_bytes = size
+        return result
+
+    def predict_noise(self, x, timestep, model_options={}, seed=None):
+        total = torch.zeros_like(x)
+        conditions = self.conds["positive"]
+        contributions, covered, denominator = self.mask_weights(x, timestep)
+        for index, weight in contributions:
+            cond = conditions[index]
             full = cond.copy()
             full.pop("mask", None)
             full.pop("mask_strength", None)
@@ -86,9 +130,7 @@ class H3MaskedGuider(comfy.samplers.CFGGuider):
             # Separate calls keep H3 at batch size one, even for identical refs.
             prediction = comfy.samplers.calc_cond_batch(self.inner_model, [[full]], x, timestep, model_options)[0]
             total.addcmul_(prediction, weight)
-            count.add_(weight)
-        covered = count != 0
-        prediction = torch.where(covered, total / torch.where(covered, count, 1), x)
+        prediction = torch.where(covered, total / denominator, x)
         conds = [self.conds["positive"], None]
         out = [prediction, torch.zeros_like(prediction)]
         for fn in model_options.get("sampler_pre_cfg_function", []):
@@ -108,6 +150,7 @@ class H3MaskedConditioningGuider:
         }, "optional": {
             "blend_mode": (["predictions", "embedding_overlap"], {"default": "predictions", "tooltip": "predictions: original mask-weighted prediction average. embedding_overlap: mixes pairwise averaged embeddings and visual latents in overlaps. Supports text, matching first/last frames, or matching image-reference slots. More overlapping pairs require more model evaluations."}),
             "overlap_mix": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider", "tooltip": "In embedding_overlap mode: 0 uses the original prediction blend, 1 uses full embedding overlap. Intermediate values mix the two behaviors. Affects generated audio with two branches; three or more keep the original audio average. Ignored in predictions mode."}),
+            "mask_cache_mb": ("INT", {"default": 256, "min": 0, "max": 8192, "step": 64, "tooltip": "MiB budget for reusing mask/overlap weights and normalization within sampling. 0 disables caching. Refreshes when conditioning schedules change; clears after sampling. Does not cache model predictions or reduce branch evaluations."}),
         }}
 
     RETURN_TYPES = ("GUIDER",)
@@ -115,7 +158,7 @@ class H3MaskedConditioningGuider:
     CATEGORY = "MiniMax H3 Experiments/sampling"
     DESCRIPTION = "Regional H3 blending at CFG 1. Embedding overlap adds averaged-conditioning predictions for pairs of overlapping masks. This is not spatial attention routing. Uncovered video regions receive no denoising update."
 
-    def get_guider(self, model, conditioning, mask_space="frames", blend_mode="predictions", overlap_mix=1.0):
+    def get_guider(self, model, conditioning, mask_space="frames", blend_mode="predictions", overlap_mix=1.0, mask_cache_mb=256):
         guider = H3MaskedGuider(model)
-        guider.set_conds(conditioning, mask_space, blend_mode, overlap_mix)
+        guider.set_conds(conditioning, mask_space, blend_mode, overlap_mix, mask_cache_mb)
         return (guider,)

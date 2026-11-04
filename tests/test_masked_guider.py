@@ -93,8 +93,9 @@ class GuiderTests(unittest.TestCase):
             metadata.update(mask=mask, mask_strength=metadata.get("mask_strength", 1.0), set_area_to_bounds=False)
         return [torch.full((1, 2, 4), float(value), device=DEVICE), metadata]
 
-    def run_sample(self, conditions, *, mask_space="frames", blend_mode="predictions", overlap_mix=1.0, denoise_mask=None, sigmas=(1., .5, 0.), callback=None):
-        guider = GuiderNode().get_guider(self.model.current_patcher, conditions, mask_space, blend_mode, overlap_mix)[0]
+    def run_sample(self, conditions, *, mask_space="frames", blend_mode="predictions", overlap_mix=1.0, mask_cache_mb=256, denoise_mask=None, sigmas=(1., .5, 0.), callback=None):
+        guider = GuiderNode().get_guider(self.model.current_patcher, conditions, mask_space, blend_mode, overlap_mix, mask_cache_mb)[0]
+        self.guider = guider
         guider.inner_model = self.model
         guider.conds = {"positive": [c.copy() for c in guider.original_conds["positive"]]}
         original = guider.conds["positive"]

@@ -244,6 +244,7 @@ Replace **Basic Guider** with **H3 Masked Conditioning Guider**, under **MiniMax
 - Soft masks blend overlapping regions. An unmasked entry applies globally. Regions with no active mask coverage receive no denoising update; use complementary masks or a global branch to cover the canvas.
 - Audio predictions are averaged by conditioning strength and mask strength, independently of the spatial mask. An all-black spatial mask still contributes to audio. To preserve existing audio, use the separate AV denoise mask.
 - `mask_space` uses the same static/moving-mask rules as the composite node above. Conditioning start/end percentages remain supported.
+- `mask_cache_mb` caches mask/overlap weights and normalization within sampling: default 256 MiB, maximum 8192, 0 disables it. The budget also stays below a quarter of free memory above ComfyUI's inference reserve. If the complete weight set does not fit, it is recomputed normally. Schedule changes refresh it; completion or errors release it. Model predictions are still evaluated separately for every active branch.
 - Always evaluates the full canvas, including when `set_cond_area=mask bounds` is selected. Explicit `Conditioning Set Area` crops are unsupported; use masks instead.
 
 This is experimental blending of model predictions, not spatial attention routing inside H3. References can influence a branch's whole scene before its output is masked. Visual quality and temporal consistency require generation tests.
