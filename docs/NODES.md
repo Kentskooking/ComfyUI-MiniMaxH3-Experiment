@@ -74,8 +74,9 @@ Restart ComfyUI after active jobs finish, then refresh to load the new node.
 
 ## H3 Continuation Sampler (Beta)
 
-Replace `SamplerCustomAdvanced` after either regional guider. Connect
-`full_sequence` to the existing video/audio decoders. Old nodes are unchanged.
+Replace `SamplerCustomAdvanced` after either regional guider or **H3 Masked
+Conditioning Guider**. Connect `full_sequence` to the existing video/audio decoders.
+Old nodes are unchanged.
 
 - `cycles` counts the initial generation too. Each later cycle protects the
   previous AV latent tail and generates a new suffix. No VAE decode, MP4 save,
@@ -84,15 +85,17 @@ Replace `SamplerCustomAdvanced` after either regional guider. Connect
 - The regular length control sets each window. `context_frames` accepts
   39, 90, 141, ... and snaps down to fit. Final frames are
   `window + (cycles-1)*(window-context)`. Example: 209 / 39 / 2 gives 379 frames.
-- Both regions stay in the same joint denoise. Original prompts/images remain
-  connected; generated positions advance while original image anchors stay put.
+- Regional guiders keep joint attention; the masked guider keeps its separate
+  prediction/embedding-overlap branches and `overlap_mix`. Original prompts/images
+  remain connected; generated positions advance while original image anchors stay put.
 - Masks follow the full timeline: `loop` repeats, `hold` keeps the last frame.
   Short sequences first hold to fill the initial window, matching existing routing.
 - Seed is the supplied noise seed plus the zero-based cycle index. The sampler
   reports step progress; final decoding happens downstream.
 - One execution reuses its model wrapper, resident-model preparation and fixed
-  source text refinement. Moving masks, noise, AV layout and time offsets still
-  update each cycle. Evicted models or changed weight patches trigger preparation
+  source text refinement for regional guiders. The masked guider refines each
+  distinct branch per cycle; its mask cache clears between cycles. Moving masks,
+  noise, AV layout and time offsets still update each cycle. Evicted models or changed weight patches trigger preparation
   again; extra models retain the normal path. Temporary cached tensors clear on exit/error.
 - The report includes sampling, carry/merge and checkpoint times per cycle,
   plus preparation/refinement counts. Their host timings are not GPU profiling.

@@ -22,6 +22,7 @@ from comfy_extras.nodes_minimax_h3 import FPS, video_latent_t
 import folder_paths
 
 from .regional_attention import H3RegionalGuider
+from .masked_guider import H3MaskedGuider
 
 
 STATE_FORMAT = "h3_experiments_continuation_v1"
@@ -73,8 +74,9 @@ def offset_positions(executor, x, timestep, context, transformer_options, minima
 class ContinuationPreparation:
     """Reuse fixed preparation only within one continuation execution."""
 
-    def __init__(self, patcher, video, audio, window):
+    def __init__(self, patcher, video, audio, window, cache_text=True):
         self.patcher = patcher
+        self.cache_text = cache_text
         self.packed_size = video.numel() + math.prod(audio.shape[:-1]) * math.ceil(window * 40 / FPS)
         self.models = []
         self.loaded_sizes = []
@@ -124,13 +126,16 @@ class ContinuationPreparation:
     def refine_once(self, text_states):
         if not self.enabled:
             return self.refine(text_states)
-        if self.refined is None:
+        if self.refined is None or not self.cache_text:
             started = perf_counter()
             self.refine_calls += 1
             try:
-                self.refined = self.refine(text_states)
+                refined = self.refine(text_states)
             finally:
                 self.refine_seconds += perf_counter() - started
+            if not self.cache_text:
+                return refined
+            self.refined = refined
         return self.refined
 
     def __exit__(self, exc_type, exc_value, traceback):
@@ -298,13 +303,14 @@ class H3ContinuationSampler:
     RETURN_NAMES = ("full_sequence", "continuation_state", "report")
     FUNCTION = "sample"
     CATEGORY = "MiniMax H3 Experiments/continuation"
-    DESCRIPTION = "Separate beta: internal H3 regional continuation cycles. Carries real AV latent history, advances masks and generated positions, and saves checkpoints. Connect final decoders downstream; bypass separate preview patches to avoid intermediate decoding. Resume uses the connected model/conditioning."
+    DESCRIPTION = "Separate beta: internal H3 continuation cycles for regional or masked conditioning guiders. Carries real AV latent history, advances masks and generated positions, and saves checkpoints. Connect final decoders downstream; bypass separate preview patches to avoid intermediate decoding. Resume uses the connected model/conditioning."
 
     def sample(self, noise, guider, sampler, sigmas, latent_image, cycles=2, context_frames=39,
                mask_playback="loop", save_checkpoints=True, checkpoint_prefix="h3_continuation/run",
                resume_state=None, prompt=None, extra_pnginfo=None):
-        if not isinstance(guider, H3RegionalGuider):
-            raise ValueError("Connect H3 Regional Attention Guider or H3 Regional Interaction Guider to this sampler.")
+        if not isinstance(guider, (H3RegionalGuider, H3MaskedGuider)):
+            raise ValueError("Connect H3 Regional Attention, Regional Interaction, or Masked Conditioning Guider to this sampler.")
+        masked = isinstance(guider, H3MaskedGuider)
         if cycles < 1:
             raise ValueError("H3 continuation needs at least one cycle.")
         if mask_playback not in ("loop", "hold"):
@@ -328,7 +334,8 @@ class H3ContinuationSampler:
                 raise ValueError("Keep the saved window, context length and mask playback to preserve the continuation timeline.")
             state = resume_state.copy()
         completed = state["completed_cycles"] if state else 0
-        sources = resize_source_masks(guider.sources, video, window, guider.mask_space) if cycles > max(1, completed) else None
+        sources = guider.original_conds["positive"][:guider.condition_count] if masked else guider.sources
+        sources = resize_source_masks(sources, video, window, guider.mask_space) if cycles > max(1, completed) else None
         report = [f"Window {window} frames; context {context}; cycles {completed} -> {max(cycles, completed)}.",
                   "Direct AV carry; sampler requests no decode or explicit model unload. External preview patches still apply. Resume uses connected model/conditioning."]
         steps = sigmas.numel() - 1
@@ -337,14 +344,21 @@ class H3ContinuationSampler:
         current_guider.model_patcher = guider.model_patcher.clone()
         current_guider.model_patcher.model_options = comfy.model_patcher.create_model_options_clone(guider.model_options)
         current_guider.model_options = current_guider.model_patcher.model_options
-        with ContinuationPreparation(current_guider.model_patcher, video, audio, window) as preparation:
+        # The masked guider refines several distinct branches, including embedding-overlap pairs.
+        with ContinuationPreparation(current_guider.model_patcher, video, audio, window, cache_text=not masked) as preparation:
             for index in range(completed, cycles):
                 comfy.model_management.throw_exception_if_processing_interrupted()
                 started = perf_counter()
                 start = state["frames"] - context if state else 0
                 target = carry_prefix(latent_image, state["latent"], start, window, context) if state else latent_image
                 if start:
-                    current_guider.sources = window_sources(sources, start, window, guider.mask_space, mask_playback)
+                    windowed = window_sources(sources, start, window, guider.mask_space, mask_playback)
+                    if masked:
+                        current_guider.original_conds = guider.original_conds.copy()
+                        current_guider.original_conds["positive"] = [*windowed,
+                            *guider.original_conds["positive"][guider.condition_count:]]
+                    else:
+                        current_guider.sources = windowed
                     current_guider.model_patcher.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, "h3_continuation_clock")
                     current_guider.model_patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "h3_continuation_clock",
                         partial(offset_positions, start_frame=start))
