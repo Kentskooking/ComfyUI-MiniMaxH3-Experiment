@@ -32,6 +32,8 @@ class Flow(comfy.model_sampling.CONST, comfy.model_sampling.ModelSamplingAV):
 
 
 class TestPatcher:
+    writable_models = comfy.model_patcher.ModelPatcher.writable_models
+
     def __init__(self, model):
         self.model = model
         self.model_options = {}
