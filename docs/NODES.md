@@ -40,7 +40,8 @@ dispatch. It replaces unmasked attention-forward patches, including KJ's H3
 memory-efficient Sage patch. The backend may fall back to PyTorch attention;
 one joint forward is not a guarantee of faster sampling. LoRA and preview
 patches remain in place. This beta supports I2V/FLF and text-only branches,
-not Omni references or independently scheduled/control-hook conditionings.
+not Omni references or denoising-timestep/control-hook conditionings. Per-cycle
+prompt schedules below are supported through the continuation sampler.
 
 Verified with routing tests and a tiny native H3 sampler on CPU/4090; full-model
 visual quality is unverified. Restart ComfyUI after active jobs finish and
@@ -87,7 +88,8 @@ Old nodes are unchanged.
   `window + (cycles-1)*(window-context)`. Example: 209 / 39 / 2 gives 379 frames.
 - Regional guiders keep joint attention; the masked guider keeps its separate
   prediction/embedding-overlap branches and `overlap_mix`. Original prompts/images
-  remain connected; generated positions advance while original image anchors stay put.
+  remain connected; optional branch prompt schedules change text at cycle boundaries.
+  Generated positions advance while original image anchors stay put.
 - Masks follow the full timeline: `loop` repeats, `hold` keeps the last frame.
   Short sequences first hold to fill the initial window, matching existing routing.
 - Seed is the supplied noise seed plus the zero-based cycle index. The sampler
@@ -116,6 +118,156 @@ The small-model tests verify carryover, joint attention, save/resume and clock
 alignment. Full-model motion/audio seam quality needs a render test; decoding
 the combined sequence may also change pixels near joins despite unchanged latents.
 Restart after active jobs finish to load these separate beta nodes.
+
+## H3 Continuation I2V Schedule (Beta)
+
+Replaces **H3 Image to Video + Continuation Prompt Schedule** for one branch.
+Connect `clip`, video `vae`, width/height and window `length`. Send `positive`
+through the existing mask/guider path, `LATENT` to the continuation sampler,
+and optionally `cycles` to its cycle count. Each branch can have its own node;
+only one empty latent output is needed for the shared generation canvas.
+
+- `number of cycles` shows 1-10 sections, each with a prompt and optional
+  first/last image sockets. No `---` separators. Choose the count before wiring
+  images: reducing it removes later sockets and their links. Prompt drafts are
+  retained when the count is raised again, including after save/reload.
+- Cycle 1 matches native I2V: images supply Qwen visual context and VAE anchors
+  at the first/last frame of the initial window. A connected VAE is required
+  only when that cycle has images. Its last image is not the final frame of
+  the entire continuation sequence.
+- Later images supply **Qwen visual context only**. They are encoded with that
+  cycle's prompt before sampling; they do not add indexed frames, replace the
+  carried latent prefix, or move the original anchors. The two sockets provide
+  context images, not timed first/last targets for later windows.
+- A blank later prompt holds the previous prompt. Both images blank hold the
+  previous pair; supplying either image replaces the pair. An unconnected
+  counterpart is then empty. Changing only the prompt re-encodes it with the
+  retained images.
+- `per_cycle`, `spread`, and text blend modes follow the text schedule below.
+  Image blending is independently controlled by `image_blend` and
+  `image_blend_strength` below. Repeated prompt/image combinations reuse their encoding.
+- All four H3 guider modes use the schedule. The older `embedding_overlap`
+  mode still requires matching visual-token layouts between overlapping branches;
+  use matching image counts/sizes there. Regional guiders support unequal layouts.
+
+The original text-only schedule node and existing workflows are unchanged.
+
+### Gradual image-context blend
+
+Enable **`image_blend`**, set **`image_blend_strength=1`** and use **`spread`**.
+This linearly averages the Qwen visual prefixes with the same cycle-center
+timing as `cycle_blend`. Two entries / three sampler cycles gives **83.3/16.7,
+50/50, 16.7/83.3**. Text and image strengths are independent; enable
+`blend_mode=cycle_blend` too when both should travel together.
+
+- Blends encoded visual tokens, including image labels and vision boundaries,
+  before H3 sampling. It does not blend pixels, model weights or VAE latents.
+  Each chunk uses one fixed blend; this is not per-frame image interpolation.
+- Contributing entries need matching visual-token layouts. Use one context image
+  in each entry, or a first/last pair in each. Images resize to the shared canvas
+  before encoding. Incompatible layouts report the entry numbers; no visual
+  token truncation or padding is attempted.
+- Lower strength mixes back toward the normally selected image context. Off or
+  zero preserves the previous behavior exactly. `per_cycle` remains discrete;
+  one sampler cycle uses the first entry.
+- Original cycle-1 VAE anchors, masks and the carried AV prefix stay unchanged.
+  All encoding remains upstream; preparation adds no denoising passes. The
+  cycle report shows image percentages alongside the text selection/blend.
+- Controls default off for old workflows. Resume with the same entries, settings
+  and planned total cycles. Full-model visual quality still needs testing.
+
+## H3 Continuation Prompt Schedule (Beta)
+
+For each branch: **H3 Image to Video positive -> Prompt Schedule -> Conditioning
+Set Mask -> Combine -> existing guider -> Continuation Sampler**. Set Mask can
+also stay before Prompt Schedule. Connect the same H3 `CLIP` to the schedule node.
+
+Enter prompts separated by `---` on its own line. Prompt 1 applies to cycle 1.
+
+- `per_cycle`: one prompt per cycle, then hold the last.
+- `spread` with `none` or `token_overlap`: distribute prompts over the total
+  cycles. Two prompts / six cycles gives A A A B B B. Rounding can give one prompt an extra cycle; more prompts
+  than cycles leaves some unused. This divides cycles, not exact output seconds.
+- One prompt stays constant. An empty box is an exact bypass. Branches without
+  a schedule keep their original prompt. Each branch can use a different mode.
+- For native image-aware Qwen encoding, also connect the **same first/last
+  images** used by that branch's I2V node. They resize to its existing anchor
+  canvas; only text encoding runs again, not the VAE. With neither image
+  connected, the existing visual prefix stays fixed and new text is encoded
+  independently. That cheaper path is not equivalent to re-encoding text with images.
+- Prompts encode upstream, once per distinct prompt in that node. The sampler
+  switches conditioning for the new cycle, retaining masks, strengths, VAE guides,
+  head-start positions and the protected AV prefix. The default `blend_mode=none`
+  keeps the original hard switches. New audio is also influenced by the chosen prompt.
+- Regional token lengths/refinement and masked overlap pairs update with the
+  selection. Unchanged selections reuse regional text refinement. A change
+  rechecks native model preparation without explicitly unloading weights.
+- The report lists the selected prompt number for every branch/cycle. Other
+  samplers use only the first prompt. Old workflows without these nodes are unchanged.
+
+Resume with the same prompt schedules and planned total cycle count: selection
+uses absolute cycle indices. Changing `cycles` remaps a `spread` schedule, including
+its already-completed portion; existing checkpoint latents are never rewritten.
+Tiny-model tests cover all four guider modes, unequal prompt lengths, mask timing,
+cache invalidation and save/resume. Full-model prompt-transition quality needs testing.
+
+### Gradual whole-text cycle blend
+
+Set **`distribution=spread`, `blend_mode=cycle_blend`, `blend_strength=1`** on
+either schedule node. The sampler prepares a different weighted text embedding
+for each of its cycles. It interpolates neighboring prompts across the complete
+schedule, using equally spaced positions at cycle centers. Endpoints include a
+little of their neighbor: two entries / three cycles gives **83.3% A + 16.7% B,
+50/50, 16.7% A + 83.3% B**. Three entries / seven cycles travels A/B, through B,
+then B/C. This is whole-text averaging, not the token tail/head splice below.
+
+- With `C` sampler cycles and `N` entries, zero-based cycle `i` uses prompt
+  position `(i + 0.5) * (N - 1) / C`. Only adjacent entries contribute at full
+  strength. One cycle uses the first entry; one repeated encoding stays exact.
+- The sampler's cycle count controls the progression. Disconnect the schedule's
+  `cycles` output when the sampler should run more cycles than there are entries.
+  Window length and context overlap do not change these blend percentages.
+- Lower strength mixes back toward the normally selected entry; zero is an exact
+  bypass. `per_cycle` keeps its original one-entry-per-cycle selection, so use
+  `spread` for gradual travel. Shorter text is right-padded; no semantic token
+  alignment is attempted.
+- Without the I2V schedule's optional `image_blend`, visual prefixes still
+  switch according to the existing entry schedule. VAE anchors, masks and carried
+  AV latents are unchanged. The report shows text percentages and selected visual
+  entry, for example `[text blend 1:50.0%+2:50.0%; visual 1]`.
+- Preparation runs once before cycle 1, without extra model evaluations or
+  text/image encoding during sampling. Each chunk uses one fixed blend.
+  Resume with the same prompts, total cycle count and settings to retain the plan.
+
+Existing `none` and `token_overlap` workflows keep their behavior. Full-model
+transition quality still needs testing; text blending alone does not guarantee
+smooth scene changes when the visual context changes.
+
+### Token overlap experiment
+
+Set **`blend_mode=token_overlap`**, initially **`blend_strength=1`**. Before
+sampling, the continuation node right-pads the scheduled text portions to a
+common token length, crossfades adjacent tails/heads into a single strip, and
+copies overlapping prompt-sized windows from it. Each cycle still gets ordinary
+H3 conditioning; no attention changes or extra denoising passes are added.
+
+- Token overlap is `round(text_tokens * context_frames / window_frames)`.
+  With 107 / 39 and 100 text tokens, neighboring windows share 36 tokens.
+  At strength 1, those overlap tokens match exactly. Larger context ratios can
+  mix more than two prompts; weights normalize across all overlapping windows.
+- `blend_strength=0` is an exact bypass. Intermediate values mix each original,
+  padded text window with the splice. Image prefixes and VAE anchors remain fixed.
+- `per_cycle` / `spread` still choose the prompt order. A repeated or held prompt
+  reuses its blended window; unused prompts do not enter the strip. One distinct
+  scheduled prompt passes through unchanged.
+- The report adds `[token overlap N/L]` when blending is active. Resume rebuilds
+  the same plan when the prompts, total cycles, window/context and blend settings match.
+
+These are **text-token** windows, not frame-indexed conditioning. This deliberately
+tests token splicing without semantic alignment or video-time routing. It does
+not interpolate the model weights, image latents or decoded frames. Preparation
+occurs once per sampler execution, before cycle 1; other samplers use the original
+first prompt and do not perform this splice.
 
 ## H3 Virtual Head Start
 

@@ -12,6 +12,7 @@ from comfy.ldm.minimax.model import Attention, MiniMaxH3Model
 from comfy.ldm.modules.attention import AttentionTensorContainer, optimized_attention
 
 from ..latents.latent_composite import composite_mask
+from ..conditioning.prompt_schedule import SCHEDULE_KEY
 
 
 def join_conditioning(conditioning):
@@ -20,7 +21,7 @@ def join_conditioning(conditioning):
     lengths = tuple(c[0].shape[1] for c in conditioning)
     tags, keyframes, owners = [], [], []
     common = {}
-    per_source = {"mask", "mask_strength", "strength", "set_area_to_bounds", "minimax_token_tags", "minimax_keyframes"}
+    per_source = {"mask", "mask_strength", "strength", "set_area_to_bounds", "minimax_token_tags", "minimax_keyframes", SCHEDULE_KEY}
     for bank, (context, metadata) in enumerate(conditioning):
         if context.shape[0] != 1:
             raise ValueError("H3 regional attention requires batch size one.")

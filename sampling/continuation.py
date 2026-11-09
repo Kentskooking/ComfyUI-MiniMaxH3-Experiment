@@ -21,8 +21,9 @@ from comfy.patcher_extension import WrappersMP
 from comfy_extras.nodes_minimax_h3 import FPS, video_latent_t
 import folder_paths
 
-from .regional_attention import H3RegionalGuider
+from .regional_attention import H3RegionalGuider, join_conditioning, refine_sources
 from .masked_guider import H3MaskedGuider
+from ..conditioning.prompt_schedule import SCHEDULE_KEY, prepare_prompt_blends, select_prompts
 
 
 STATE_FORMAT = "h3_experiments_continuation_v1"
@@ -87,6 +88,8 @@ class ContinuationPreparation:
         self.prepare_seconds = 0.0
         self.refine_seconds = 0.0
         self.refine = patcher.get_model_object("diffusion_model.preprocess_text_embeds")
+        self.original_refine = self.refine
+        self.prompt_key = None
         # Extra models may have their own loading/cleanup or device-specific text state.
         self.enabled = not patcher.additional_models
 
@@ -138,6 +141,18 @@ class ContinuationPreparation:
             self.refined = refined
         return self.refined
 
+    def set_prompt_context(self, key, lengths=None):
+        if key == self.prompt_key:
+            return
+        self.prompt_key = key
+        self.refined = None
+        # A different token count can change the native memory reservation.
+        self.models.clear()
+        if lengths is not None:
+            self.refine = partial(refine_sources, self.patcher.get_model_object("diffusion_model"), lengths=lengths)
+            if not self.enabled:
+                self.patcher.add_object_patch("diffusion_model.preprocess_text_embeds", self.refine)
+
     def __exit__(self, exc_type, exc_value, traceback):
         try:
             if self.prepare_calls:
@@ -145,7 +160,7 @@ class ContinuationPreparation:
         finally:
             self.patcher.remove_wrappers_with_key(WrappersMP.PREPARE_SAMPLING, "h3_continuation_prepare")
             self.patcher.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, "h3_continuation_clock")
-            self.patcher.add_object_patch("diffusion_model.preprocess_text_embeds", self.refine)
+            self.patcher.add_object_patch("diffusion_model.preprocess_text_embeds", self.original_refine)
             self.refined = None
             self.models.clear()
             self.loaded_sizes.clear()
@@ -334,13 +349,21 @@ class H3ContinuationSampler:
                 raise ValueError("Keep the saved window, context length and mask playback to preserve the continuation timeline.")
             state = resume_state.copy()
         completed = state["completed_cycles"] if state else 0
-        sources = guider.original_conds["positive"][:guider.condition_count] if masked else guider.sources
-        sources = resize_source_masks(sources, video, window, guider.mask_space) if cycles > max(1, completed) else None
+        original_sources = guider.original_conds["positive"][:guider.condition_count] if masked else guider.sources
+        if cycles > completed:
+            original_sources = prepare_prompt_blends(original_sources, cycles, window, context)
+        scheduled = any(source.get(SCHEDULE_KEY) for source in original_sources)
+        contexts = None
+        if scheduled:
+            contexts = ([source["cross_attn"] for source in original_sources] if masked else
+                        guider.original_conds["positive"][0]["cross_attn"].split(guider.lengths, dim=1))
+        sources = resize_source_masks(original_sources, video, window, guider.mask_space) if cycles > max(1, completed) else None
         report = [f"Window {window} frames; context {context}; cycles {completed} -> {max(cycles, completed)}.",
                   "Direct AV carry; sampler requests no decode or explicit model unload. External preview patches still apply. Resume uses connected model/conditioning."]
         steps = sigmas.numel() - 1
         progress = comfy.utils.ProgressBar(max(0, cycles - completed) * steps)
         current_guider = copy.copy(guider)
+        current_guider.original_conds = guider.original_conds.copy()
         current_guider.model_patcher = guider.model_patcher.clone()
         current_guider.model_patcher.model_options = comfy.model_patcher.create_model_options_clone(guider.model_options)
         current_guider.model_options = current_guider.model_patcher.model_options
@@ -351,14 +374,33 @@ class H3ContinuationSampler:
                 started = perf_counter()
                 start = state["frames"] - context if state else 0
                 target = carry_prefix(latent_image, state["latent"], start, window, context) if state else latent_image
-                if start:
-                    windowed = window_sources(sources, start, window, guider.mask_space, mask_playback)
+                prompt_choices = None
+                if scheduled:
+                    metadata = (window_sources(sources, start, window, guider.mask_space, mask_playback) if start else
+                                original_sources)
+                    conditioning = [[embedding, {key: value for key, value in source.items()
+                                     if key not in ("cross_attn", "model_conds", "uuid")}]
+                                    for embedding, source in zip(contexts, metadata)]
+                    conditioning, prompt_choices = select_prompts(conditioning, index, cycles)
+                    prompt_key = tuple(id(entry[0]) for entry in conditioning)
                     if masked:
-                        current_guider.original_conds = guider.original_conds.copy()
-                        current_guider.original_conds["positive"] = [*windowed,
-                            *guider.original_conds["positive"][guider.condition_count:]]
+                        current_guider.set_conds(conditioning, guider.mask_space, guider.blend_mode,
+                                                 guider.overlap_mix, guider.mask_cache_mb)
+                        preparation.set_prompt_context(prompt_key)
                     else:
-                        current_guider.sources = windowed
+                        joined, lengths, owners = join_conditioning(conditioning)
+                        current_guider.set_regions(conditioning, lengths, owners, guider.mask_space,
+                                                   guider.query_chunk, guider.mask_cache_mb)
+                        current_guider.inner_set_conds({"positive": joined})
+                        preparation.set_prompt_context(prompt_key, lengths)
+                if start:
+                    if not scheduled:
+                        windowed = window_sources(sources, start, window, guider.mask_space, mask_playback)
+                        if masked:
+                            current_guider.original_conds["positive"] = [*windowed,
+                                *guider.original_conds["positive"][guider.condition_count:]]
+                        else:
+                            current_guider.sources = windowed
                     current_guider.model_patcher.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, "h3_continuation_clock")
                     current_guider.model_patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "h3_continuation_clock",
                         partial(offset_positions, start_frame=start))
@@ -387,6 +429,8 @@ class H3ContinuationSampler:
                 carry = (sample_started - started) + (save_started - sample_finished)
                 line = (f"Cycle {index + 1}: window starts at frame {start}; total {state['frames']} frames / {state['frames']/FPS:.3f}s{errors}"
                         f"; sampling {sample_finished - sample_started:.3f}s, carry/merge {carry:.3f}s, checkpoint {saved:.3f}s")
+                if prompt_choices is not None:
+                    line += "; branch prompts " + ", ".join(f"{bank + 1}={choice}" for bank, choice in enumerate(prompt_choices))
                 if checkpoint:
                     line += "\n" + checkpoint
                 report.append(line)

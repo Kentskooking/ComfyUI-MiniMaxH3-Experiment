@@ -27,12 +27,38 @@ entry point. Node schemas and their nearby implementation stay together.
 - [`continuation.py`](../sampling/continuation.py): advances mask windows and
   timeline positions, protects the previous AV prefix, samples the new suffix,
   and optionally saves/restores latent checkpoints.
+- [`prompt_schedule.py`](../conditioning/prompt_schedule.py): encodes per-branch
+  prompts upstream. The continuation sampler selects entries by absolute cycle,
+  rebuilds regional token lengths or masked overlap pairs, and invalidates text
+  refinement/preparation when the selected embeddings change. No schedule leaves
+  the previous sampling path intact. Optional token-overlap windows are prepared
+  once by the sampler using its fitted context/window ratio; shared strip storage
+  is released after copying the windows. `cycle_blend_weights` supplies normalized
+  whole-text travel weights to `blend_cycle_prompts`; that plan uses sampler
+  cycles independently of window/context lengths. `blend_cycle_images` uses the
+  same timing with independent strength to mix matching Qwen visual prefixes.
+  Both prepare once before sampling. Attention routing is unchanged.
+- [`continuation_i2v.py`](../conditioning/continuation_i2v.py): combines native
+  cycle-1 I2V setup with per-cycle Qwen image/text encoding. Uses the existing
+  schedule selection path; later images never add VAE anchors.
+  [`web/continuation_i2v.js`](../web/continuation_i2v.js) groups the native dynamic
+  inputs into cycle sections and retains prompt drafts when the count changes.
 
 Masks flow from `masks/` through ComfyUI's Conditioning Set Mask into the guider.
 The continuation sampler selects each cycle's mask window. The `composite_mask`
 helper in `latents/latent_composite.py` converts frame masks into H3 latent
 groups; regional routing then pools them to attention patches. The mask cache
 reuses routing biases, not model activations.
+
+## Prompt and image travel work order
+
+1. Implemented for testing: `spread` + `cycle_blend` interpolates whole text
+   embeddings across sampler cycles, with slightly mixed endpoints. Existing
+   `none` and `token_overlap` modes retain their behavior.
+2. Implemented for testing: optional `image_blend` linearly mixes scheduled Qwen
+   visual context at the same cycle positions, with independent strength.
+   Matching contributing image layouts are required; carried AV latents and
+   original VAE anchors remain separate from this image-context experiment.
 
 ## Validation
 
