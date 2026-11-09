@@ -8,6 +8,7 @@ from .masks.mask_profile_preview import H3MaskProfilePreview
 from .conditioning.reference_blend import H3OmniReferenceBlend
 from .conditioning.prompt_schedule import H3ContinuationPromptSchedule
 from .conditioning.continuation_i2v import H3ContinuationI2VSchedule
+from .conditioning.flf_chain import H3FLFContinuationSchedule
 from .timeline.virtual_head_start import H3VirtualHeadStart
 from .timeline.timeline_offset import H3GeneratedTimelineOffset
 
@@ -22,6 +23,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsLoadContinuationState": H3LoadContinuationState,
     "H3ExperimentsContinuationPromptSchedule": H3ContinuationPromptSchedule,
     "H3ExperimentsContinuationI2VSchedule": H3ContinuationI2VSchedule,
+    "H3ExperimentsFLFContinuationSchedule": H3FLFContinuationSchedule,
     "H3ExperimentsMaskProfile": H3MaskProfile,
     "H3ExperimentsMaskProfilePreview": H3MaskProfilePreview,
     "H3ExperimentsOmniReferenceBlend": H3OmniReferenceBlend,
@@ -37,6 +39,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsLoadContinuationState": "H3 Load Continuation State (Beta)",
     "H3ExperimentsContinuationPromptSchedule": "H3 Continuation Prompt Schedule (Beta)",
     "H3ExperimentsContinuationI2VSchedule": "H3 Continuation I2V Schedule (Beta)",
+    "H3ExperimentsFLFContinuationSchedule": "H3 FLF Continuation Schedule (Beta)",
     "H3ExperimentsMaskProfile": "H3 Mask Profile",
     "H3ExperimentsMaskProfilePreview": "H3 Mask Profile Preview",
     "H3ExperimentsOmniReferenceBlend": "H3 Omni Reference Blend",

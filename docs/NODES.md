@@ -89,7 +89,8 @@ Old nodes are unchanged.
 - Regional guiders keep joint attention; the masked guider keeps its separate
   prediction/embedding-overlap branches and `overlap_mix`. Original prompts/images
   remain connected; optional branch prompt schedules change text at cycle boundaries.
-  Generated positions advance while original image anchors stay put.
+  Generated positions advance while original image anchors stay put, except
+  for the explicit FLF continuation schedule below.
 - Masks follow the full timeline: `loop` repeats, `hold` keeps the last frame.
   Short sequences first hold to fill the initial window, matching existing routing.
 - Seed is the supplied noise seed plus the zero-based cycle index. The sampler
@@ -118,6 +119,36 @@ The small-model tests verify carryover, joint attention, save/resume and clock
 alignment. Full-model motion/audio seam quality needs a render test; decoding
 the combined sequence may also change pixels near joins despite unchanged latents.
 Restart after active jobs finish to load these separate beta nodes.
+
+## H3 FLF Continuation Schedule (Beta)
+
+Choose **number of images**: N image inputs produce N-1 motion prompt boxes
+and cycles. Three images run **A -> B**, then **B -> C**. Connect `positive` to
+an H3 guider, `LATENT` to H3 Continuation Sampler, and `cycles` to its cycle input.
+No masks are required. Use the FL2VA model and its matching LoRA.
+
+- Every image gets a real VAE anchor. Each consecutive pair is also encoded
+  with its motion prompt through Qwen before sampling. Shared images reuse the
+  same resized pixels and VAE tensor. Image 1 uses native stretching; later
+  images use native center crop, retained when they become the next start.
+- The first cycle uses anchors at 0 and `window-1`. Later cycles place the
+  shared anchor at the previous endpoint, **inside the overlap**, and the next
+  image at the new endpoint. With window 73/context 39: A=0, B=72, C=106.
+  Carried video/audio stays protected; later cycles add 34 frames in that example.
+- Connect the cycles output for one pass through the images. Fewer sampler
+  cycles run only the initial transitions; extra cycles repeat the last pair.
+  Blank prompts remain blank. This node does not average prompts or images.
+- The count selector uses native dynamic inputs, up to ComfyUI Autogrow's
+  100-image limit. Increasing it preserves existing links and prompt drafts;
+  decreasing it removes later image links. Prompt drafts survive save/reload.
+- Resume using the same chain, window, overlap and seed. Only the current pair
+  supplies image anchors. Other samplers use the first pair only. Keep Virtual
+  Head Start and Generated Timeline Offset bypassed for the normal FLF chain:
+  this schedule computes its own absolute anchor positions for every cycle.
+
+This is a separate experiment; existing I2V and prompt-travel nodes are unchanged.
+CPU native-sampler tests cover guide placement, carryover and checkpoint resume;
+full-model transition quality still needs testing.
 
 ## H3 Continuation I2V Schedule (Beta)
 

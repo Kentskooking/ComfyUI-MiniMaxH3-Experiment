@@ -1,0 +1,62 @@
+from comfy_api.latest import io
+from comfy_extras.nodes_minimax_h3 import _empty_av_latent, _resize
+
+from .prompt_schedule import SCHEDULE_KEY
+
+
+class H3FLFContinuationSchedule(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        options = []
+        # Autogrow supports at most 100 named inputs.
+        for count in range(2, 101):
+            fields = [io.Autogrow.Input("images", template=io.Autogrow.TemplateNames(
+                io.Image.Input("image"), names=[f"image_{i}" for i in range(1, count + 1)], min=count))]
+            fields.extend(io.String.Input(f"prompt_{i}", display_name=f"Image {i} to {i + 1}",
+                default="", multiline=True, dynamic_prompts=True,
+                tooltip=f"Motion from image {i} to image {i + 1}. Empty means an empty prompt.")
+                for i in range(1, count))
+            options.append(io.DynamicCombo.Option(str(count), fields))
+        return io.Schema(
+            node_id="H3ExperimentsFLFContinuationSchedule",
+            display_name="H3 FLF Continuation Schedule (Beta)",
+            category="MiniMax H3 Experiments/continuation",
+            description="N images and N-1 motion prompts. Each continuation cycle uses consecutive images as real VAE anchors and Qwen context. The shared image stays at the previous endpoint inside the carried overlap. Connect cycles to H3 Continuation Sampler.",
+            inputs=[
+                io.Clip.Input("clip"), io.Vae.Input("vae"),
+                io.Int.Input("width", default=1024, min=32, max=16384, step=32),
+                io.Int.Input("height", default=1024, min=32, max=16384, step=32),
+                io.Int.Input("length", default=107, min=5, max=3600, step=17,
+                    tooltip="Frames per sampling window. Later cycles append window minus context frames."),
+                io.DynamicCombo.Input("image_count", display_name="number of images", options=options,
+                    tooltip="N image inputs and N-1 motion prompts. 3 images give 2 transitions/cycles."),
+            ],
+            outputs=[io.Conditioning.Output(display_name="positive"), io.Latent.Output(),
+                     io.Int.Output(display_name="cycles", tooltip="Image count minus one. Connect to the continuation sampler.")],
+        )
+
+    @classmethod
+    def execute(cls, clip, vae, width, height, length, image_count):
+        count = int(image_count["image_count"])
+        latent, frames = _empty_av_latent(width, height, length)
+        images, anchors = [], []
+        for index in range(1, count + 1):
+            # Keep native first/follower crops, then reuse each shared image unchanged.
+            image = _resize(image_count["images"][f"image_{index}"][:1], width, height,
+                            "disabled" if index == 1 else "center")
+            images.append(image)
+            anchors.append(vae.encode(image))
+        entries = []
+        for index in range(count - 1):
+            prompt = image_count.get(f"prompt_{index + 1}", "")
+            result = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=images[index:index + 2]))
+            if len(result) != 1:
+                raise ValueError("H3 FLF continuation needs one encoding per transition, without CLIP timestep hooks.")
+            context, metadata = result[0]
+            entries.append([context, {**metadata, "minimax_keyframes": [
+                {"resolved_frame_index": 0, "latent": anchors[index]},
+                {"resolved_frame_index": frames - 1, "latent": anchors[index + 1]},
+            ]}])
+        context, metadata = entries[0]
+        schedule = {"distribution": "per_cycle", "entries": entries, "frame_chain": True}
+        return io.NodeOutput([[context, {**metadata, SCHEDULE_KEY: schedule}]], latent, count - 1)

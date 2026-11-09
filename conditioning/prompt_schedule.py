@@ -142,6 +142,17 @@ def prepare_prompt_blends(sources, cycles, window, context):
         if not schedule:
             prepared.append(source)
             continue
+        if schedule.get("frame_chain"):
+            entries = []
+            for cycle in range(cycles):
+                embedding, metadata = schedule["entries"][min(cycle, len(schedule["entries"]) - 1)]
+                start = cycle * (window - context)
+                positions = (start + context - 1 if cycle else 0, start + window - 1)
+                anchors = [{**anchor, "resolved_frame_index": position}
+                           for anchor, position in zip(metadata["minimax_keyframes"], positions)]
+                entries.append([embedding, {**metadata, "minimax_keyframes": anchors}])
+            prepared.append({**source, SCHEDULE_KEY: {**schedule, "cycle_entries": entries}})
+            continue
         mode, strength = schedule.get("blend_mode", "none"), schedule.get("blend_strength", 1.)
         image_blend = schedule.get("image_blend", False) and schedule.get("image_blend_strength", 1.) != 0
         if (mode == "none" or strength == 0) and not image_blend:
@@ -201,6 +212,9 @@ def select_prompts(conditioning, cycle, cycles):
                 detail += ("; " if detail else "") + f"image blend {weights}"
             elif "cycle_weights" in schedule:
                 detail += f"; visual {index + 1}"
+            if schedule.get("frame_chain"):
+                positions = ", ".join(str(anchor["resolved_frame_index"]) for anchor in metadata["minimax_keyframes"])
+                detail = f"FLF anchors {positions}"
             if detail:
                 choice += f" [{detail}]"
             choices.append(choice)

@@ -43,6 +43,13 @@ entry point. Node schemas and their nearby implementation stay together.
   schedule selection path; later images never add VAE anchors.
   [`web/continuation_i2v.js`](../web/continuation_i2v.js) groups the native dynamic
   inputs into cycle sections and retains prompt drafts when the count changes.
+- [`flf_chain.py`](../conditioning/flf_chain.py): native VAE/Qwen conditioning
+  for consecutive image pairs. `frame_chain` schedules prepare absolute guide
+  positions in `prepare_prompt_blends` using the actual sampler window/overlap.
+  A shared endpoint sits at overlap index `context-1`, not window index zero.
+  The existing sampler selects each pair without new encode/decode work.
+  [`web/flf_chain.js`](../web/flf_chain.js) retains prompt drafts and places
+  the native Autogrow image sockets beside their transition sections.
 
 Masks flow from `masks/` through ComfyUI's Conditioning Set Mask into the guider.
 The continuation sampler selects each cycle's mask window. The `composite_mask`
