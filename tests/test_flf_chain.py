@@ -21,13 +21,47 @@ class FLFChainTests(unittest.TestCase):
         self.clip, self.vae = image_tests.ImageClip(), image_tests.VAE()
         self.images = [torch.rand(1, 40, 80, 3), torch.rand(1, 80, 40, 3), torch.rand(1, 32, 32, 3)]
 
-    def chain(self, images=None, length=56, **settings):
+    def chain(self, images=None, length=56, shared_prompt=False, shared_prompt_text="", **settings):
         images = self.images if images is None else images
         fields = {"image_count": str(len(images)),
                   "images": {f"image_{i + 1}": image for i, image in enumerate(images)}}
         fields.update({f"prompt_{i + 1}": f"motion {i + 1}" for i in range(len(images) - 1)})
         fields.update(settings)
-        return H3FLFContinuationSchedule.execute(self.clip, self.vae, 96, 64, length, fields).result
+        return H3FLFContinuationSchedule.execute(self.clip, self.vae, 96, 64, length, fields,
+            shared_prompt=shared_prompt, shared_prompt_text=shared_prompt_text).result
+
+    def test_shared_prompt_keeps_pair_specific_image_encodings_and_anchors(self):
+        positive, _, cycles = self.chain(shared_prompt=True, shared_prompt_text="continuous camera motion")
+        entries = positive[0][1][SCHEDULE_KEY]["entries"]
+        self.assertEqual(cycles, 2)
+        self.assertEqual([text for text, _ in self.clip.calls], ["continuous camera motion"] * 2)
+        self.assertIs(self.clip.calls[0][1][1], self.clip.calls[1][1][0])
+        self.assertIsNot(self.clip.calls[0][1][0], self.clip.calls[1][1][0])
+        self.assertIs(entries[0][1]["minimax_keyframes"][1]["latent"], entries[1][1]["minimax_keyframes"][0]["latent"])
+        expected, _ = MiniMaxH3ImageToVideo.execute(image_tests.ImageClip(), image_tests.VAE(),
+            "continuous camera motion", 96, 64, 56, first_frame=self.images[0], last_frame=self.images[1]).result
+        torch.testing.assert_close(entries[0][0], expected[0][0], rtol=0, atol=0)
+
+    def test_shared_prompt_off_preserves_individual_text_and_empty_shared_stays_empty(self):
+        self.chain(shared_prompt=False, shared_prompt_text="unused shared draft")
+        self.assertEqual([text for text, _ in self.clip.calls], ["motion 1", "motion 2"])
+        self.clip.calls.clear()
+        self.chain(shared_prompt=True, shared_prompt_text="")
+        self.assertEqual([text for text, _ in self.clip.calls], ["", ""])
+
+    def test_shared_prompt_normalized_dispatch(self):
+        cls = H3FLFContinuationSchedule
+        inputs = {"clip": self.clip, "vae": self.vae, "width": 96, "height": 64,
+                  "length": 56, "image_count": "3", "shared_prompt": True,
+                  "shared_prompt_text": "shared motion"}
+        for i, image in enumerate(self.images, 1):
+            inputs[f"image_count.images.image_{i}"] = image
+            if i < 3:
+                inputs[f"image_count.prompt_{i}"] = "unused individual draft"
+        _, _, data = _io.get_finalized_class_inputs(cls.INPUT_TYPES(), inputs)
+        _, _, cycles = cls.EXECUTE_NORMALIZED(**_io.build_nested_inputs(inputs, data)).result
+        self.assertEqual(cycles, 2)
+        self.assertEqual([text for text, _ in self.clip.calls], ["shared motion"] * 2)
 
     def test_reanchor_default_preserves_old_schedule_and_false_keeps_encodings(self):
         old, old_latent, count = self.chain()

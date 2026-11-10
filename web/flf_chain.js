@@ -2,6 +2,12 @@ import { app } from "../../scripts/app.js";
 
 const promptName = /^image_count\.prompt_\d+$/;
 
+function widgetNames(count) {
+    return ["width", "height", "length", "image_count",
+        ...Array.from({ length: count - 1 }, (_, i) => `image_count.prompt_${i + 1}`),
+        "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text"];
+}
+
 function rememberPrompts(node) {
     const saved = node.properties.h3_flf_prompts ??= {};
     for (const widget of node.widgets.filter(widget => promptName.test(widget.name))) {
@@ -11,6 +17,13 @@ function rememberPrompts(node) {
 
 function rebuildSections(node) {
     node.widgets = node.widgets.filter(widget => widget.type !== "h3_flf_header");
+    const shared = node.widgets.find(widget => widget.name === "shared_prompt");
+    const sharedText = node.widgets.find(widget => widget.name === "shared_prompt_text");
+    const useShared = shared?.value === true;
+    if (sharedText) {
+        sharedText.hidden = !useShared;
+        sharedText.computeLayoutSize = () => ({ minHeight: 140, maxHeight: 200 });
+    }
     const reanchor = node.widgets.find(widget => widget.name === "image_count.reanchor_junction");
     if (reanchor) {
         if (Object.hasOwn(node.properties, "h3_flf_reanchor_junction")) {
@@ -27,8 +40,12 @@ function rebuildSections(node) {
     }
     const saved = node.properties.h3_flf_prompts ??= {};
     const count = Number(node.widgets.find(widget => widget.name === "image_count").value);
+    const controls = [reanchor, shared, sharedText].filter(Boolean);
+    const prompts = node.widgets.filter(widget => promptName.test(widget.name));
+    node.widgets = node.widgets.filter(widget => !controls.includes(widget) && !prompts.includes(widget));
+    node.widgets.push(...controls);
     for (let index = 1; index <= count; index++) {
-        const prompt = node.widgets.find(widget => widget.name === `image_count.prompt_${index}`);
+        const prompt = prompts.find(widget => widget.name === `image_count.prompt_${index}`);
         if (prompt) {
             if (Object.hasOwn(saved, prompt.name)) prompt.value = saved[prompt.name];
             if (!prompt.h3FLFCallback) {
@@ -39,6 +56,7 @@ function rebuildSections(node) {
                 };
                 prompt.h3FLFCallback = true;
             }
+            prompt.hidden = useShared;
             prompt.computeLayoutSize = () => ({ minHeight: 140, maxHeight: 200 });
         }
         const header = {
@@ -51,12 +69,12 @@ function rebuildSections(node) {
                 ctx.beginPath(); ctx.moveTo(12, y + 3); ctx.lineTo(width - 12, y + 3); ctx.stroke();
                 ctx.fillStyle = "#d3e7ec";
                 ctx.font = "bold 13px sans-serif";
-                ctx.fillText(index < count ? `IMAGE ${index}  /  Motion to image ${index + 1}` : `IMAGE ${index}  /  Final endpoint`, 14, y + 21);
+                ctx.fillText(index < count ? `IMAGE ${index}  /  ${useShared ? "Shared motion to" : "Motion to"} image ${index + 1}` : `IMAGE ${index}  /  Final endpoint`, 14, y + 21);
                 ctx.restore();
             },
         };
-        const following = prompt ?? node.widgets.find(widget => widget.name === "image_count.reanchor_junction");
-        node.widgets.splice(following ? node.widgets.indexOf(following) : node.widgets.length, 0, header);
+        node.widgets.push(header);
+        if (prompt) node.widgets.push(prompt);
     }
     node.widgets_start_y = 80;
     node.setSize([Math.max(520, node.size[0]), node.computeSize()[1]]);
@@ -73,7 +91,6 @@ app.registerExtension({
             const count = this.widgets.find(widget => widget.name === "image_count");
             const callback = count.callback;
             count.callback = (...args) => {
-                rememberPrompts(this);
                 const reanchor = this.properties.h3_flf_reanchor_junction;
                 const result = callback?.apply(count, args);
                 queueMicrotask(() => {
@@ -82,8 +99,31 @@ app.registerExtension({
                 });
                 return result;
             };
+            const shared = this.widgets.find(widget => widget.name === "shared_prompt");
+            if (shared) {
+                const callback = shared.callback;
+                shared.callback = (...args) => {
+                    rememberPrompts(this);
+                    const result = callback?.apply(shared, args);
+                    rebuildSections(this);
+                    return result;
+                };
+            }
             rebuildSections(this);
             return result;
+        };
+        const restore = nodeType.prototype.configure;
+        nodeType.prototype.configure = function (info) {
+            // DynamicCombo restores positional values in schema order, not visual order.
+            const names = widgetNames(Number(this.widgets.find(widget => widget.name === "image_count").value));
+            this.widgets = names.map(name => this.widgets.find(widget => widget.name === name)).filter(Boolean);
+            return restore.call(this, info);
+        };
+        const serialize = nodeType.prototype.onSerialize;
+        nodeType.prototype.onSerialize = function (info) {
+            serialize?.apply(this, arguments);
+            const count = Number(this.widgets.find(widget => widget.name === "image_count").value);
+            info.widgets_values = widgetNames(count).map(name => this.widgets.find(widget => widget.name === name)?.value);
         };
         const configure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function () {

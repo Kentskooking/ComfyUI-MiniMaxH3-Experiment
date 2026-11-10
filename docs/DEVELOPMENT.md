@@ -49,7 +49,9 @@ entry point. Node schemas and their nearby implementation stay together.
   A shared endpoint sits at overlap index `context-1`, not window index zero.
   The existing sampler selects each pair without new encode/decode work.
   [`web/flf_chain.js`](../web/flf_chain.js) retains prompt drafts and places
-  the native Autogrow image sockets beside their transition sections.
+  the native Autogrow image sockets beside their transition sections. Shared
+  prompt mode uses one text draft for all pair-specific encodings; the frontend
+  keeps controls above the sections and hides the unused prompt widgets.
 - [`flf_motion.py`](../conditioning/flf_motion.py): optional signed endpoint
   inset metadata for FLF schedules; `prepare_prompt_blends` applies it to
   absolute anchor positions. No model patch or re-encoding is needed.

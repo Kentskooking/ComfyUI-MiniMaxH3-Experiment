@@ -158,6 +158,11 @@ and cycles. Three images run **A -> B**, then **B -> C**. Connect `positive` to
 an H3 guider, `LATENT` to H3 Continuation Sampler, and `cycles` to its cycle input.
 No masks are required. Use the FL2VA model and its matching LoRA.
 
+- **re-anchor junction** and **shared prompt** sit above the image sections.
+  Shared prompt off keeps one motion box per transition. On shows one shared
+  box above the images and applies its text to every pair; each pair still
+  receives its own image-aware encoding. Both shared and individual drafts
+  survive mode changes, image-count changes, and save/reload.
 - Every image gets a real VAE anchor. Each consecutive pair is also encoded
   with its motion prompt through Qwen before sampling. Shared images reuse the
   same resized pixels and VAE tensor. Image 1 uses native stretching; later

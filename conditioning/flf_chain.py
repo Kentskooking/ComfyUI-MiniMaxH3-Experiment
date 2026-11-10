@@ -33,13 +33,18 @@ class H3FLFContinuationSchedule(io.ComfyNode):
                     tooltip="Frames per sampling window. Later cycles append window minus context frames."),
                 io.DynamicCombo.Input("image_count", display_name="number of images", options=options,
                     tooltip="N image inputs and N-1 motion prompts. 3 images give 2 transitions/cycles."),
+                io.Boolean.Input("shared_prompt", default=False, optional=True, display_name="shared prompt",
+                    tooltip="Use one motion prompt for every image pair. Off restores the individual transition prompts."),
+                io.String.Input("shared_prompt_text", default="", optional=True, multiline=True,
+                    dynamic_prompts=True, display_name="Shared motion prompt",
+                    tooltip="Motion prompt used for every transition when shared prompt is on. Each image pair still gets its own image-aware encoding."),
             ],
             outputs=[io.Conditioning.Output(display_name="positive"), io.Latent.Output(),
                      io.Int.Output(display_name="cycles", tooltip="Image count minus one. Connect to the continuation sampler.")],
         )
 
     @classmethod
-    def execute(cls, clip, vae, width, height, length, image_count):
+    def execute(cls, clip, vae, width, height, length, image_count, shared_prompt=False, shared_prompt_text=""):
         count = int(image_count["image_count"])
         latent, frames = _empty_av_latent(width, height, length)
         images, anchors = [], []
@@ -51,7 +56,7 @@ class H3FLFContinuationSchedule(io.ComfyNode):
             anchors.append(vae.encode(image))
         entries = []
         for index in range(count - 1):
-            prompt = image_count.get(f"prompt_{index + 1}", "")
+            prompt = shared_prompt_text if shared_prompt else image_count.get(f"prompt_{index + 1}", "")
             result = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=images[index:index + 2]))
             if len(result) != 1:
                 raise ValueError("H3 FLF continuation needs one encoding per transition, without CLIP timestep hooks.")
