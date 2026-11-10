@@ -69,6 +69,8 @@ reuses routing biases, not model activations.
 
 ## Validation
 
+Unimplemented ideas are recorded in [future experiments](FUTURE_EXPERIMENTS.md).
+
 From the ComfyUI checkout, using its verified project interpreter on Windows:
 
 ```powershell

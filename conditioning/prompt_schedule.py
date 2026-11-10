@@ -150,6 +150,8 @@ def prepare_prompt_blends(sources, cycles, window, context):
                 positions = (start + context - 1 if cycle else 0, start + window - 1)
                 anchors = [{**anchor, "resolved_frame_index": position}
                            for anchor, position in zip(metadata["minimax_keyframes"], positions)]
+                if cycle and not schedule.get("reanchor_junction", True):
+                    anchors = anchors[1:]
                 entries.append([embedding, {**metadata, "minimax_keyframes": anchors}])
             prepared.append({**source, SCHEDULE_KEY: {**schedule, "cycle_entries": entries}})
             continue

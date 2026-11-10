@@ -21,12 +21,86 @@ class FLFChainTests(unittest.TestCase):
         self.clip, self.vae = image_tests.ImageClip(), image_tests.VAE()
         self.images = [torch.rand(1, 40, 80, 3), torch.rand(1, 80, 40, 3), torch.rand(1, 32, 32, 3)]
 
-    def chain(self, images=None, length=56):
+    def chain(self, images=None, length=56, **settings):
         images = self.images if images is None else images
         fields = {"image_count": str(len(images)),
                   "images": {f"image_{i + 1}": image for i, image in enumerate(images)}}
         fields.update({f"prompt_{i + 1}": f"motion {i + 1}" for i in range(len(images) - 1)})
+        fields.update(settings)
         return H3FLFContinuationSchedule.execute(self.clip, self.vae, 96, 64, length, fields).result
+
+    def test_reanchor_default_preserves_old_schedule_and_false_keeps_encodings(self):
+        old, old_latent, count = self.chain()
+        enabled, _, _ = self.chain(reanchor_junction=True)
+        disabled, target, _ = self.chain(reanchor_junction=False)
+        self.assertNotIn("reanchor_junction", old[0][1][SCHEDULE_KEY])
+        self.assertNotIn("reanchor_junction", enabled[0][1][SCHEDULE_KEY])
+        self.assertFalse(disabled[0][1][SCHEDULE_KEY]["reanchor_junction"])
+        for before, on, off in zip(old[0][1][SCHEDULE_KEY]["entries"],
+                                   enabled[0][1][SCHEDULE_KEY]["entries"], disabled[0][1][SCHEDULE_KEY]["entries"]):
+            for entry in (on, off):
+                torch.testing.assert_close(before[0], entry[0], rtol=0, atol=0)
+                torch.testing.assert_close(before[1]["minimax_token_tags"], entry[1]["minimax_token_tags"])
+                for a, b in zip(before[1]["minimax_keyframes"], entry[1]["minimax_keyframes"]):
+                    torch.testing.assert_close(a["latent"], b["latent"], rtol=0, atol=0)
+        for a, b in zip(old_latent["samples"].tensors, target["samples"].tensors):
+            torch.testing.assert_close(a, b, rtol=0, atol=0)
+        info = H3FLFContinuationSchedule.GET_NODE_INFO_V1()
+        option = info["input"]["required"]["image_count"][1]["options"][1]
+        self.assertTrue(option["inputs"]["optional"]["reanchor_junction"][1]["default"])
+        self.assertEqual(count, 2)
+
+    def test_no_reanchor_changes_only_later_vae_guide_lists_on_actual_timeline(self):
+        positive, _, _ = self.chain([*self.images, self.images[0]], reanchor_junction=False)
+        source = positive[0][1]
+        for window, context in ((73, 39), (107, 39), (209, 90)):
+            prepared = prepare_prompt_blends([source], 3, window, context)[0]
+            for cycle in range(3):
+                selected, _ = select_prompts([[positive[0][0], prepared]], cycle, 3)
+                embedding, metadata = selected[0]
+                original = source[SCHEDULE_KEY]["entries"][cycle]
+                self.assertIs(embedding, original[0])
+                self.assertIs(metadata["minimax_token_tags"], original[1]["minimax_token_tags"])
+                expected = [0, window - 1] if cycle == 0 else [cycle * (window - context) + window - 1]
+                self.assertEqual([a["resolved_frame_index"] for a in metadata["minimax_keyframes"]], expected)
+                self.assertIs(metadata["minimax_keyframes"][-1]["latent"], original[1]["minimax_keyframes"][-1]["latent"])
+                self.assertEqual(len(original[1]["minimax_keyframes"]), 2)
+        self.assertNotIn("cycle_entries", source[SCHEDULE_KEY])
+
+    def test_no_reanchor_native_guiders_keep_history_and_resume_without_shared_anchor(self):
+        fixture = schedule_tests.PromptScheduleTests()
+        fixture.setUp()
+        positive, _, _ = self.chain([*self.images, self.images[0]], reanchor_junction=False)
+        original, _, _ = self.chain([*self.images, self.images[0]])
+        for kind in ("regional", "interaction", "predictions", "embedding_overlap"):
+            with self.subTest(kind=kind):
+                conditions = positive * 2 if kind == "embedding_overlap" else positive
+                baseline = original * 2 if kind == "embedding_overlap" else original
+                fixture.fixture.guider = fixture.guider(baseline, kind)
+                first, _, _ = fixture.fixture.run_cycles(1)
+                fixture.fixture.guider = fixture.guider(conditions, kind)
+                seen = []
+
+                def observe(executor, x, timestep, context, transformer_options, **kwargs):
+                    seen.append(tuple(a["resolved_frame_index"] for a in kwargs["minimax_payload"]["keyframes"]))
+                    return executor(x, timestep, context, transformer_options, **kwargs)
+
+                fixture.fixture.guider.model_patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "test_no_reanchor", observe)
+                with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory):
+                    full, state, report = fixture.fixture.run_cycles(3, save_checkpoints=True)
+                    saved = next(Path(directory).rglob("*_cycle0002.safetensors"))
+                    checkpoint = c.H3LoadContinuationState().load(str(saved))[0]
+                    resumed, _, _ = fixture.fixture.run_cycles(3, resume_state=checkpoint)
+                fixture.assert_same(full, resumed)
+                self.assertEqual(set(seen), {(0, 55), (72,), (89,)})
+                for before, after in zip(first["samples"].tensors, full["samples"].tensors):
+                    prefix = after[:, :, :before.shape[2]] if before.ndim == 5 else after[..., :before.shape[-1]]
+                    torch.testing.assert_close(before, prefix, rtol=0, atol=0)
+                self.assertEqual(state["frames"], 90)
+                self.assertIn("2 [FLF anchors 72]", report)
+                self.assertIn("3 [FLF anchors 89]", report)
+        self.assertEqual(len(self.vae.calls), 8)
+        self.assertEqual(len(self.clip.calls), 6)
 
     def test_first_transition_matches_native_flf(self):
         positive, latent, count = self.chain(self.images[:2])
@@ -39,6 +113,43 @@ class FLFChainTests(unittest.TestCase):
             torch.testing.assert_close(actual["latent"], reference["latent"], rtol=0, atol=0)
         for actual, reference in zip(latent["samples"].tensors, target["samples"].tensors):
             torch.testing.assert_close(actual, reference, rtol=0, atol=0)
+
+    def test_editable_tail_native_guiders_keep_revisions_and_resume(self):
+        fixture = schedule_tests.PromptScheduleTests()
+        fixture.setUp()
+        positive, _, _ = self.chain([*self.images, self.images[0]], reanchor_junction=False)
+        for kind in ("regional", "interaction", "predictions", "embedding_overlap"):
+            with self.subTest(kind=kind):
+                conditions = positive * 2 if kind == "embedding_overlap" else positive
+                fixture.fixture.guider = fixture.guider(conditions, kind)
+                first, _, _ = fixture.fixture.run_cycles(1)
+                enabled, _, _ = fixture.fixture.run_cycles(1, editable_tail_frames=17)
+                fixture.assert_same(first, enabled)
+                with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory):
+                    full, state, report = fixture.fixture.run_cycles(3, editable_tail_frames=17,
+                        editable_tail_strength=.5, save_checkpoints=True)
+                    saved = next(Path(directory).rglob("*_cycle0002.safetensors"))
+                    checkpoint = c.H3LoadContinuationState().load(str(saved))[0]
+                    resumed, _, _ = fixture.fixture.run_cycles(3, editable_tail_frames=17,
+                        editable_tail_strength=.5, resume_state=checkpoint)
+                fixture.assert_same(full, resumed)
+                self.assertEqual(checkpoint["editable_tail_frames"], 17)
+                self.assertEqual(checkpoint["editable_tail_strength"], .5)
+                for before, after in zip(first["samples"].tensors, full["samples"].tensors):
+                    if before.ndim == 5:
+                        kept = before.shape[2] - 5
+                        old_prefix, new_prefix = before[:, :, :kept], after[:, :, :kept]
+                        old_tail, new_tail = before[:, :, kept:], after[:, :, kept:before.shape[2]]
+                    else:
+                        kept = c.audio_tick(39)
+                        old_prefix, new_prefix = before[..., :kept], after[..., :kept]
+                        old_tail, new_tail = before[..., kept:], after[..., kept:before.shape[-1]]
+                    torch.testing.assert_close(old_prefix, new_prefix, rtol=0, atol=0)
+                    self.assertFalse(torch.equal(old_tail, new_tail))
+                    self.assertTrue(torch.isfinite(after).all())
+                self.assertEqual(state["frames"], 90)
+                self.assertIn("first 22 context frames protected", report)
+                self.assertIn("2 [FLF anchors 72]", report)
 
     def test_shared_image_encodes_once_and_reuses_identical_crop_and_anchor(self):
         positive, _, count = self.chain()
@@ -70,7 +181,7 @@ class FLFChainTests(unittest.TestCase):
         count = 12
         cls = H3FLFContinuationSchedule
         inputs = {"clip": self.clip, "vae": self.vae, "width": 96, "height": 64,
-                  "length": 56, "image_count": str(count)}
+                  "length": 56, "image_count": str(count), "image_count.reanchor_junction": False}
         for i in reversed(range(1, count + 1)):
             inputs[f"image_count.images.image_{i}"] = torch.full((1, 32, 32, 3), i / 100)
             if i < count:
@@ -82,6 +193,7 @@ class FLFChainTests(unittest.TestCase):
         self.assertAlmostEqual(self.clip.calls[-1][1][0].mean().item(), .11, places=2)
         self.assertAlmostEqual(self.clip.calls[-1][1][1].mean().item(), .12, places=2)
         self.assertEqual(len(result[0][1][SCHEDULE_KEY]["entries"]), count - 1)
+        self.assertFalse(result[0][1][SCHEDULE_KEY]["reanchor_junction"])
         self.assertEqual(c.frame_count(latent["samples"].tensors[0]), 56)
         self.assertIs(harness.pack.NODE_CLASS_MAPPINGS["H3ExperimentsFLFContinuationSchedule"], cls)
 

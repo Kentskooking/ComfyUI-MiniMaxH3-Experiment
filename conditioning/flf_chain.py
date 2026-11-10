@@ -16,6 +16,9 @@ class H3FLFContinuationSchedule(io.ComfyNode):
                 default="", multiline=True, dynamic_prompts=True,
                 tooltip=f"Motion from image {i} to image {i + 1}. Empty means an empty prompt.")
                 for i in range(1, count))
+            fields.append(io.Boolean.Input("reanchor_junction", default=True, optional=True,
+                display_name="re-anchor junction",
+                tooltip="On keeps the original shared-image VAE anchor. Off uses carried latents plus only the next endpoint anchor from cycle 2 onward. Qwen image/text context and the protected AV overlap stay unchanged."))
             options.append(io.DynamicCombo.Option(str(count), fields))
         return io.Schema(
             node_id="H3ExperimentsFLFContinuationSchedule",
@@ -59,4 +62,6 @@ class H3FLFContinuationSchedule(io.ComfyNode):
             ]}])
         context, metadata = entries[0]
         schedule = {"distribution": "per_cycle", "entries": entries, "frame_chain": True}
+        if not image_count.get("reanchor_junction", True):
+            schedule["reanchor_junction"] = False
         return io.NodeOutput([[context, {**metadata, SCHEDULE_KEY: schedule}]], latent, count - 1)

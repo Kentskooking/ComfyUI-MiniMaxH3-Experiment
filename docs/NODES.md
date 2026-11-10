@@ -86,6 +86,15 @@ Old nodes are unchanged.
 - The regular length control sets each window. `context_frames` accepts
   39, 90, 141, ... and snaps down to fit. Final frames are
   `window + (cycles-1)*(window-context)`. Example: 209 / 39 / 2 gives 379 frames.
+- Optional `editable_tail_frames` lets later cycles re-denoise the end of the
+  carried AV overlap and **replace that tail in the accumulated output**.
+  Default 0 preserves the original behavior. Length rounds up to a native video
+  latent boundary, capped at the context length. Try 17 with context 39: the
+  earlier 22 carried frames remain locked. `editable_tail_strength` controls
+  the video and audio denoise mask (0 preserves, 1 fully regenerates; default .5).
+  Cycle 1 and total duration stay unchanged. The report shows the effective length.
+  With an FLF chain, disable `reanchor_junction` to avoid re-pinning the editable
+  junction to the same image. Revised endpoints may match that image less closely.
 - Regional guiders keep joint attention; the masked guider keeps its separate
   prediction/embedding-overlap branches and `overlap_mix`. Original prompts/images
   remain connected; optional branch prompt schedules change text at cycle boundaries.
@@ -111,10 +120,13 @@ path from the report/log, and connect `resume_state`. Set `cycles` to the desire
 **total**, keeping the model, conditioning, seed, window, masks and context settings
 unchanged. A completed count at or above `cycles` only returns the saved sequence.
 The checkpoint contains latents, not model weights or encoded conditioning.
+Editable-tail settings are recorded for reference; resume uses the connected
+controls. Keep them unchanged to reproduce an uninterrupted run.
 
 Requires native joint H3 AV latents and a schedule ending at zero. One cycle
 matches the normal sampler. Continuation needs at least 56 window frames.
-This is protected-prefix continuation, not replay of every previous denoising step.
+This carries clean AV latents, not every previous denoising step. By default the
+overlap is protected; the optional editable tail is retained after re-denoising.
 The small-model tests verify carryover, joint attention, save/resume and clock
 alignment. Full-model motion/audio seam quality needs a render test; decoding
 the combined sequence may also change pixels near joins despite unchanged latents.
@@ -135,6 +147,12 @@ No masks are required. Use the FL2VA model and its matching LoRA.
   shared anchor at the previous endpoint, **inside the overlap**, and the next
   image at the new endpoint. With window 73/context 39: A=0, B=72, C=106.
   Carried video/audio stays protected; later cycles add 34 frames in that example.
+- **`reanchor_junction` off:** cycle 1 still uses both images. Later cycles use
+  the carried AV latents and only the next endpoint's VAE anchor. Both images
+  remain in Qwen context, with the same prompt and endpoint timing. This tests
+  reducing junction pauses without changing or re-denoising the protected tail.
+  It cannot repair a slowdown already generated before the junction. On is the
+  original behavior and the default for existing workflows.
 - Connect the cycles output for one pass through the images. Fewer sampler
   cycles run only the initial transitions; extra cycles repeat the last pair.
   Blank prompts remain blank. This node does not average prompts or images.

@@ -313,6 +313,62 @@ class ContinuationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "protected video prefix"):
             c.append_future(history, target, 39)
 
+    def test_zero_editable_tail_or_strength_matches_original_native_sampling(self):
+        baseline, state, _ = self.run_cycles(3)
+        for settings in ({"editable_tail_frames": 0, "editable_tail_strength": 1.},
+                         {"editable_tail_frames": 17, "editable_tail_strength": 0.}):
+            actual, returned, _ = self.run_cycles(3, **settings)
+            for a, b in zip(actual["samples"].tensors, baseline["samples"].tensors):
+                torch.testing.assert_close(a, b, rtol=0, atol=0)
+            self.assertEqual(returned.keys(), state.keys())
+            self.assertNotIn("editable_tail_frames", returned)
+
+    def test_editable_tail_replaces_history_with_absolute_audio_alignment(self):
+        for context, window in ((39, 56), (90, 107)):
+            for start in (17, 34, 51):
+                for requested in (0, 1, 17, 34, context, 9999):
+                    with self.subTest(context=context, start=start, requested=requested):
+                        history = self.latent(start + context)
+                        for stream in history["samples"].tensors:
+                            stream.fill_(2.)
+                        target = c.carry_prefix(self.latent(window), history, start, window, context, requested, .5)
+                        tail, steps = c.fit_editable_tail(requested, context)
+                        fixed_v = video_latent_t(context) - steps
+                        fixed_a = c.audio_tick(start + context - tail) - c.audio_tick(start)
+                        v_mask, a_mask = target["noise_mask"].tensors
+                        self.assertTrue((v_mask[:, :, :fixed_v] == 0).all())
+                        self.assertTrue((a_mask[..., :fixed_a] == 0).all())
+                        self.assertTrue((v_mask[:, :, fixed_v:video_latent_t(context)] == .5).all())
+                        self.assertTrue((a_mask[..., fixed_a:c.audio_tick(context)] == .5).all())
+                        for stream, mask in zip(target["samples"].tensors, target["noise_mask"].tensors):
+                            stream.add_(mask)
+                        output, ve, ae = c.append_future(history, target, context, requested)
+                        self.assertEqual((ve, ae), (0., 0.))
+                        v, a = output["samples"].tensors
+                        retained_v = history["samples"].tensors[0].shape[2] - steps
+                        retained_a = c.audio_tick(start + context - tail)
+                        self.assertTrue((v[:, :, :retained_v] == 2.).all())
+                        self.assertTrue((a[..., :retained_a] == 2.).all())
+                        torch.testing.assert_close(v[:, :, retained_v:], target["samples"].tensors[0][:, :, fixed_v:], rtol=0, atol=0)
+                        torch.testing.assert_close(a[..., retained_a:], target["samples"].tensors[1][..., fixed_a:], rtol=0, atol=0)
+                        self.assertEqual(c.frame_count(v), start + window)
+                        self.assertEqual(a.shape[-1], c.audio_tick(start + window))
+                        self.assertTrue(all((stream == 2.).all() for stream in history["samples"].tensors))
+        self.assertEqual(c.fit_editable_tail(1, 39), (4, 1))
+        self.assertEqual(c.fit_editable_tail(17, 39), (17, 5))
+
+    def test_editable_tail_still_rejects_changes_before_edit_boundary(self):
+        history = self.latent()
+        for stream, boundary in ((0, 6), (1, 36)):
+            target = c.carry_prefix(history, history, 17, 56, 39, 17)
+            value = target["samples"].tensors[stream]
+            if stream == 0:
+                value[:, :, boundary] = 1
+            else:
+                value[..., boundary] = 1
+            with self.assertRaisesRegex(RuntimeError, "protected .* prefix"):
+                c.append_future(history, target, 39, 17)
+
     def test_resume_at_completed_count_skips_sampling_and_rejects_wrong_geometry(self):
         with patch.object(comfy.samplers.CFGGuider, "sample", autospec=True, side_effect=self.fake_sample) as sample:
             _, state, _ = self.run_cycles(2)

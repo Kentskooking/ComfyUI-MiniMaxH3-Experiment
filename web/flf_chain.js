@@ -41,7 +41,8 @@ function rebuildSections(node) {
                 ctx.restore();
             },
         };
-        node.widgets.splice(prompt ? node.widgets.indexOf(prompt) : node.widgets.length, 0, header);
+        const following = prompt ?? node.widgets.find(widget => widget.name === "image_count.reanchor_junction");
+        node.widgets.splice(following ? node.widgets.indexOf(following) : node.widgets.length, 0, header);
     }
     node.widgets_start_y = 80;
     node.setSize([Math.max(520, node.size[0]), node.computeSize()[1]]);

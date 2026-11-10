@@ -16,7 +16,7 @@ import comfy.model_management
 import comfy.model_patcher
 import comfy.nested_tensor
 import comfy.utils
-from comfy.ldm.minimax.model import FRAME_RESCALE, PackedLayout
+from comfy.ldm.minimax.model import FRAME_PER_TOKEN, FRAME_RESCALE, PackedLayout
 from comfy.patcher_extension import WrappersMP
 from comfy_extras.nodes_minimax_h3 import FPS, video_latent_t
 import folder_paths
@@ -199,7 +199,16 @@ def window_sources(sources, start_frame, window, mask_space, playback):
     return result
 
 
-def carry_prefix(template, history, start_frame, window, context):
+def fit_editable_tail(requested, context):
+    frames = steps = 0
+    total = video_latent_t(context)
+    while frames < min(max(0, requested), context):
+        steps += 1
+        frames += FRAME_PER_TOKEN[(total - steps) % len(FRAME_PER_TOKEN)]
+    return frames, steps
+
+
+def carry_prefix(template, history, start_frame, window, context, editable_tail_frames=0, editable_tail_strength=.5):
     video, audio = av_streams(template)
     previous_video, previous_audio = av_streams(history)
     video = torch.zeros_like(video)
@@ -211,23 +220,34 @@ def carry_prefix(template, history, start_frame, window, context):
     audio_mask = audio.new_ones((1, 1, *audio.shape[2:]), dtype=torch.float32)
     video_mask[:, :, :video_steps] = 0
     audio_mask[..., :audio_steps] = 0
+    tail_frames, tail_steps = fit_editable_tail(editable_tail_frames, context)
+    if tail_steps:
+        fixed_audio = audio_tick(start_frame + context - tail_frames) - audio_tick(start_frame)
+        video_mask[:, :, video_steps - tail_steps:video_steps] = editable_tail_strength
+        audio_mask[..., fixed_audio:audio_steps] = editable_tail_strength
     return {"samples": comfy.nested_tensor.NestedTensor((video, audio)),
             "noise_mask": comfy.nested_tensor.NestedTensor((video_mask, audio_mask))}
 
 
-def append_future(history, result, context):
+def append_future(history, result, context, editable_tail_frames=0):
     past_video, past_audio = av_streams(history)
     video, audio = av_streams(result)
     vt, at = video_latent_t(context), audio_tick(context)
-    video_error = (video[:, :, :vt] - past_video[:, :, -vt:].to(video)).abs().max().item()
-    audio_error = (audio[..., :at] - past_audio[..., -at:].to(audio)).abs().max().item()
-    if not torch.allclose(video[:, :, :vt], past_video[:, :, -vt:].to(video), rtol=1e-5, atol=1e-5):
+    tail_frames, tail_steps = fit_editable_tail(editable_tail_frames, context)
+    fixed_video = vt - tail_steps
+    start = frame_count(past_video) - context
+    fixed_audio = audio_tick(start + context - tail_frames) - audio_tick(start)
+    old_video = past_video[:, :, -vt:][:, :, :fixed_video].to(video)
+    old_audio = past_audio[..., -at:][..., :fixed_audio].to(audio)
+    video_error = (video[:, :, :fixed_video] - old_video).abs().max().item() if fixed_video else 0.
+    audio_error = (audio[..., :fixed_audio] - old_audio).abs().max().item() if fixed_audio else 0.
+    if not torch.allclose(video[:, :, :fixed_video], old_video, rtol=1e-5, atol=1e-5):
         raise RuntimeError("H3 continuation changed the protected video prefix; checkpoint not advanced.")
-    if not torch.allclose(audio[..., :at], past_audio[..., -at:].to(audio), rtol=1e-5, atol=1e-5):
+    if not torch.allclose(audio[..., :fixed_audio], old_audio, rtol=1e-5, atol=1e-5):
         raise RuntimeError("H3 continuation changed the protected audio prefix; checkpoint not advanced.")
     combined = comfy.nested_tensor.NestedTensor((
-        torch.cat((past_video.to(video), video[:, :, vt:]), dim=2),
-        torch.cat((past_audio.to(audio), audio[..., at:]), dim=-1)))
+        torch.cat((past_video[:, :, :past_video.shape[2] - tail_steps].to(video), video[:, :, fixed_video:]), dim=2),
+        torch.cat((past_audio[..., :past_audio.shape[-1] - (at - fixed_audio)].to(audio), audio[..., fixed_audio:]), dim=-1)))
     return {"samples": combined}, video_error, audio_error
 
 
@@ -306,12 +326,18 @@ class H3ContinuationSampler:
             "cycles": ("INT", {"default": 2, "min": 1, "max": 1000,
                 "tooltip": "Total cycles, including any loaded checkpoint cycles. 1 matches the first normal generation. Later cycles append window minus context frames. This sampler requests no previews or decoding; bypass separate preview patches for a decode-free loop."}),
             "context_frames": ("INT", {"default": 39, "min": 39, "max": 9999, "step": 51,
-                "tooltip": "Protected video/audio history: 39, 90, 141, ... frames. Snaps down to fit. Larger context leaves fewer new frames per cycle."}),
+                "tooltip": "Carried video/audio history: 39, 90, 141, ... frames. Protected unless editable_tail_frames is enabled. Snaps down to fit. Larger context leaves fewer new frames per cycle."}),
             "mask_playback": (["loop", "hold"], {"default": "loop",
                 "tooltip": "Advance masks on the full sequence timeline. Short masks first hold to fill the initial window. Loop repeats that sequence; hold retains its final frame."}),
             "save_checkpoints": ("BOOLEAN", {"default": True}),
             "checkpoint_prefix": ("STRING", {"default": "h3_continuation/run"}),
-        }, "optional": {"resume_state": ("H3_CONTINUATION_STATE",)},
+        }, "optional": {
+            "resume_state": ("H3_CONTINUATION_STATE",),
+            "editable_tail_frames": ("INT", {"default": 0, "min": 0, "max": 9999,
+                "tooltip": "Allow the next cycle to revise this many frames at the end of the carried overlap, keeping the revised AV tail in the final output. Rounds up to a native video latent boundary, capped at context_frames. 0 keeps the original protected overlap. Try 17."}),
+            "editable_tail_strength": ("FLOAT", {"default": .5, "min": 0., "max": 1., "step": .01,
+                "tooltip": "Denoise-mask strength for the editable video AND audio tail. 0 preserves it; 1 permits full regeneration. New frames still use full strength. Only applies after the first cycle."}),
+        },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}
 
     RETURN_TYPES = ("LATENT", "H3_CONTINUATION_STATE", "STRING")
@@ -322,7 +348,7 @@ class H3ContinuationSampler:
 
     def sample(self, noise, guider, sampler, sigmas, latent_image, cycles=2, context_frames=39,
                mask_playback="loop", save_checkpoints=True, checkpoint_prefix="h3_continuation/run",
-               resume_state=None, prompt=None, extra_pnginfo=None):
+               resume_state=None, prompt=None, extra_pnginfo=None, editable_tail_frames=0, editable_tail_strength=.5):
         if not isinstance(guider, (H3RegionalGuider, H3MaskedGuider)):
             raise ValueError("Connect H3 Regional Attention, Regional Interaction, or Masked Conditioning Guider to this sampler.")
         masked = isinstance(guider, H3MaskedGuider)
@@ -339,6 +365,7 @@ class H3ContinuationSampler:
         if audio.shape[-1] != audio_tick(window):
             raise ValueError("Use the normal H3 AV latent for the initial generation window.")
         context = fit_context(context_frames, window) if window >= 56 or cycles > 1 or resume_state else context_frames
+        tail_frames, _ = fit_editable_tail(editable_tail_frames, context) if editable_tail_strength else (0, 0)
         state = None
         if resume_state is not None:
             validate_state(resume_state)
@@ -360,6 +387,9 @@ class H3ContinuationSampler:
         sources = resize_source_masks(original_sources, video, window, guider.mask_space) if cycles > max(1, completed) else None
         report = [f"Window {window} frames; context {context}; cycles {completed} -> {max(cycles, completed)}.",
                   "Direct AV carry; sampler requests no decode or explicit model unload. External preview patches still apply. Resume uses connected model/conditioning."]
+        if tail_frames:
+            report.append(f"Editable AV tail: {tail_frames} frames (requested {editable_tail_frames}), strength {editable_tail_strength:g}; "
+                          f"first {context - tail_frames} context frames protected. Revised tail replaces previous output from cycle 2 onward.")
         steps = sigmas.numel() - 1
         progress = comfy.utils.ProgressBar(max(0, cycles - completed) * steps)
         current_guider = copy.copy(guider)
@@ -373,7 +403,8 @@ class H3ContinuationSampler:
                 comfy.model_management.throw_exception_if_processing_interrupted()
                 started = perf_counter()
                 start = state["frames"] - context if state else 0
-                target = carry_prefix(latent_image, state["latent"], start, window, context) if state else latent_image
+                target = carry_prefix(latent_image, state["latent"], start, window, context,
+                                      tail_frames, editable_tail_strength) if state else latent_image
                 prompt_choices = None
                 if scheduled:
                     metadata = (window_sources(sources, start, window, guider.mask_space, mask_playback) if start else
@@ -417,11 +448,13 @@ class H3ContinuationSampler:
                 sample_finished = perf_counter()
                 errors = ""
                 if state:
-                    result, video_error, audio_error = append_future(state["latent"], result, context)
+                    result, video_error, audio_error = append_future(state["latent"], result, context, tail_frames)
                     errors = f"; preserved-prefix max error video={video_error:.3g}, audio={audio_error:.3g}"
                 state = {"latent": result, "frames": start + window, "completed_cycles": index + 1,
                          "window_frames": window, "context_frames": context, "mask_playback": mask_playback,
                          "last_seed": current_noise.seed}
+                if tail_frames:
+                    state.update(editable_tail_frames=tail_frames, editable_tail_strength=editable_tail_strength)
                 validate_state(state)
                 save_started = perf_counter()
                 checkpoint = save_state(state, checkpoint_prefix, prompt, extra_pnginfo) if save_checkpoints else None
