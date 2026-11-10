@@ -73,6 +73,19 @@ may bring visible boundaries back. The same bounded `mask_cache_mb` reuse covers
 the interaction-bias calculations. No full-model quality guarantee.
 Restart ComfyUI after active jobs finish, then refresh to load the new node.
 
+## Minimax Video Length
+
+Linked `frames` and `seconds` controls at 24 fps. Editing either selects the
+nearest H3 window length: **5, 22, 39, 56, 73, 90, 107, 124, ...** (`5 + 17*n`).
+Arrows move one valid length; ties select the longer length. Outputs are
+`frames` (INT) and `seconds` (FLOAT). For example, 5 seconds selects 124 frames,
+shown as 5.166667 seconds. The float output retains full precision.
+
+`frames` is the saved/API input; the seconds widget edits that same value.
+Connecting an upstream frame input disables seconds editing and updates the
+display after execution. This sets one window's length, not total continuation
+duration. Continuation still needs a window larger than its carried context.
+
 ## H3 Continuation Sampler (Beta)
 
 Replace `SamplerCustomAdvanced` after either regional guider or **H3 Masked

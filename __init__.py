@@ -12,6 +12,7 @@ from .conditioning.flf_chain import H3FLFContinuationSchedule
 from .conditioning.flf_motion import H3FLFMotionContinuity
 from .timeline.virtual_head_start import H3VirtualHeadStart
 from .timeline.timeline_offset import H3GeneratedTimelineOffset
+from .timeline.video_length import MiniMaxVideoLength
 
 WEB_DIRECTORY = "./web"
 
@@ -31,6 +32,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsOmniReferenceBlend": H3OmniReferenceBlend,
     "H3ExperimentsVirtualHeadStart": H3VirtualHeadStart,
     "H3ExperimentsGeneratedTimelineOffset": H3GeneratedTimelineOffset,
+    "H3ExperimentsVideoLength": MiniMaxVideoLength,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsLatentCompositeMasked": "H3 Latent Composite Masked",
@@ -48,6 +50,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsOmniReferenceBlend": "H3 Omni Reference Blend",
     "H3ExperimentsVirtualHeadStart": "H3 Virtual Head Start",
     "H3ExperimentsGeneratedTimelineOffset": "H3 Generated Timeline Forward Offset (Beta)",
+    "H3ExperimentsVideoLength": "Minimax Video Length",
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

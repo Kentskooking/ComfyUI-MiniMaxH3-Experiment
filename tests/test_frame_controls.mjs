@@ -5,7 +5,8 @@ import { test } from "node:test";
 globalThis.h3Extensions = [];
 const source = (await readFile(new URL("../web/frame_controls.js", import.meta.url), "utf8"))
     .replace('import { app } from "../../scripts/app.js";', 'const app = {registerExtension: e => globalThis.h3Extensions.push(e)};');
-const { tailBoundaries, nearest, steppedWidget } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const controlsURL = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+const { tailBoundaries, nearest, steppedWidget } = await import(controlsURL);
 
 test("tail arrows visit every boundary in both directions; typed values use nearest", () => {
     const allowed = [0, 4, 5, 9, 13, 17, 21, 22, 26, 30, 34, 38, 39];
@@ -43,4 +44,31 @@ test("motion controls step through signed 17-frame groups", async () => {
     for(const [input,expected] of [[-9,-17],[-8,0],[26,34],[9999,9996],[-9999,-9996]]) {
         widget.setValue(input); assert.equal(widget.value,expected);
     }
+});
+
+test("video length fields stay synchronized after edits, arrows, and reload", async () => {
+    const source = (await readFile(new URL("../web/video_length.js", import.meta.url), "utf8"))
+        .replace('import { app } from "../../scripts/app.js";', 'const app = {registerExtension: e => globalThis.h3Extensions.push(e)};')
+        .replace('"./frame_controls.js"', JSON.stringify(controlsURL));
+    await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+    const widget = (name,value,callback=()=>{},options={}) => ({name,value,callback,options,onClick(){},
+        setValue(value){this.value=value;this.callback(value);}});
+    const node = {widgets:[widget('frames',107)],inputs:[],size:[280,100],setDirtyCanvas(){},
+        computeSize(){return this.size},setSize(size){this.size=size},
+        addWidget(type,name,value,callback,options){const w=widget(name,value,callback,options);this.widgets.push(w);return w;}};
+    function Length(){}
+    await globalThis.h3Extensions.find(e=>e.name==='H3Experiments.VideoLength')
+        .beforeRegisterNodeDef(Length,{name:'H3ExperimentsVideoLength'});
+    Length.prototype.onNodeCreated.call(node);
+    const [frames,seconds]=node.widgets;
+    for(const [input,expected] of [[5,124],[15,362],[0,5],[12.5,294]]){
+        seconds.setValue(input);assert.equal(frames.value,expected);assert.equal(seconds.value,expected/24);
+    }
+    frames.setValue(300);assert.equal(frames.value,294);assert.equal(seconds.value,12.25);
+    frames.incrementValue({});assert.equal(frames.value,311);assert.equal(seconds.value,311/24);
+    seconds.decrementValue({});assert.equal(frames.value,294);assert.equal(seconds.value,12.25);
+    frames.value=107;seconds.value=0;node.onConfigure();assert.equal(seconds.value,107/24);
+    node.inputs=[{name:'frames',link:1}];node.onConnectionsChange();await new Promise(queueMicrotask);
+    assert.equal(seconds.disabled,true);
+    node.onExecuted({h3_video_length:[124,124/24]});assert.equal(seconds.value,124/24);
 });

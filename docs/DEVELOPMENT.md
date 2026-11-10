@@ -11,7 +11,7 @@ entry point. Node schemas and their nearby implementation stay together.
 | [`conditioning/`](../conditioning/) | Embedding averages, Omni reference blending, and temporal reference curves. |
 | [`latents/`](../latents/) | Native AV/video latent compositing and frame-mask conversion to latent groups. |
 | [`sampling/`](../sampling/) | Guiders, attention routing/cache, and continuation/checkpoint handling. |
-| [`timeline/`](../timeline/) | Virtual head start and generated video/audio position offsets. |
+| [`timeline/`](../timeline/) | Video length controls, virtual head start, and generated video/audio position offsets. |
 | [`web/`](../web/) | Curve previews, synchronized offsets, and frame-boundary controls. |
 | [`tests/`](../tests/) | Routing, tensor, sampler, persistence, and workflow-compatibility checks. |
 | [`example_workflows/`](../example_workflows/) | Shareable workflow JSONs and their bundled mask asset. |
@@ -53,6 +53,9 @@ entry point. Node schemas and their nearby implementation stay together.
 - [`flf_motion.py`](../conditioning/flf_motion.py): optional signed endpoint
   inset metadata for FLF schedules; `prepare_prompt_blends` applies it to
   absolute anchor positions. No model patch or re-encoding is needed.
+- [`video_length.py`](../timeline/video_length.py): snaps a window length to
+  `5 + 17*n` and returns frames/seconds. `web/video_length.js` links the editable
+  seconds display to the single saved frame input.
 
 Masks flow from `masks/` through ComfyUI's Conditioning Set Mask into the guider.
 The continuation sampler selects each cycle's mask window. The `composite_mask`
