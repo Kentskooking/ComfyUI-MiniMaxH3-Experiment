@@ -11,6 +11,20 @@ function rememberPrompts(node) {
 
 function rebuildSections(node) {
     node.widgets = node.widgets.filter(widget => widget.type !== "h3_flf_header");
+    const reanchor = node.widgets.find(widget => widget.name === "image_count.reanchor_junction");
+    if (reanchor) {
+        if (Object.hasOwn(node.properties, "h3_flf_reanchor_junction")) {
+            reanchor.value = node.properties.h3_flf_reanchor_junction;
+        } else node.properties.h3_flf_reanchor_junction = reanchor.value;
+        if (!reanchor.h3FLFCallback) {
+            const callback = reanchor.callback;
+            reanchor.callback = function (value) {
+                node.properties.h3_flf_reanchor_junction = value;
+                return callback?.apply(this, arguments);
+            };
+            reanchor.h3FLFCallback = true;
+        }
+    }
     const saved = node.properties.h3_flf_prompts ??= {};
     const count = Number(node.widgets.find(widget => widget.name === "image_count").value);
     for (let index = 1; index <= count; index++) {
@@ -59,8 +73,13 @@ app.registerExtension({
             const count = this.widgets.find(widget => widget.name === "image_count");
             const callback = count.callback;
             count.callback = (...args) => {
+                rememberPrompts(this);
+                const reanchor = this.properties.h3_flf_reanchor_junction;
                 const result = callback?.apply(count, args);
-                queueMicrotask(() => rebuildSections(this));
+                queueMicrotask(() => {
+                    this.properties.h3_flf_reanchor_junction = reanchor;
+                    rebuildSections(this);
+                });
                 return result;
             };
             rebuildSections(this);
@@ -70,6 +89,8 @@ app.registerExtension({
         nodeType.prototype.onConfigure = function () {
             const result = configure?.apply(this, arguments);
             rememberPrompts(this);
+            const reanchor = this.widgets.find(widget => widget.name === "image_count.reanchor_junction");
+            if (reanchor) this.properties.h3_flf_reanchor_junction = reanchor.value;
             queueMicrotask(() => rebuildSections(this));
             return result;
         };

@@ -88,8 +88,11 @@ Old nodes are unchanged.
   `window + (cycles-1)*(window-context)`. Example: 209 / 39 / 2 gives 379 frames.
 - Optional `editable_tail_frames` lets later cycles re-denoise the end of the
   carried AV overlap and **replace that tail in the accumulated output**.
-  Default 0 preserves the original behavior. Length rounds up to a native video
-  latent boundary, capped at the context length. Try 17 with context 39: the
+  Default 0 preserves the original behavior. Widget arrows visit exact latent
+  boundaries; typed values snap to the nearest (ties use the smaller value).
+  Context 39 offers 0, 4, 5, 9, 13, 17, 21, 22, 26, 30, 34, 38, 39. Larger
+  contexts extend the same pattern. Connected/API values retain upward rounding,
+  capped at the context length. Try 17 with context 39: the
   earlier 22 carried frames remain locked. `editable_tail_strength` controls
   the video and audio denoise mask (0 preserves, 1 fully regenerates; default .5).
   Cycle 1 and total duration stay unchanged. The report shows the effective length.
@@ -155,19 +158,11 @@ No masks are required. Use the FL2VA model and its matching LoRA.
   remain in Qwen context, with the same prompt and endpoint timing. This tests
   reducing junction pauses without changing or re-denoising the protected tail.
   It cannot repair a slowdown already generated before the junction. On is the
-  original behavior and the default for existing workflows.
+  original behavior. New nodes default to off; changing image count preserves
+  the chosen setting. Saved explicit settings and legacy API calls are retained.
 - Connect the cycles output for one pass through the images. Fewer sampler
   cycles run only the initial transitions; extra cycles repeat the last pair.
-
-## H3 FLF Motion Continuity (Beta)
-
-Optional node between **FLF Continuation Schedule** and its guider.
-`endpoint_inset_frames=17` places each destination VAE image 17 frames before
-the window ends; `-17` places it 17 frames beyond the window. Shared junction
-anchors, when enabled, follow the same shift. Zero retains original timing.
-Qwen embeddings, prompts, latent duration and cycle spacing stay unchanged.
-This tests endpoint timing; it does not guarantee motion through the image.
-  Blank prompts remain blank. This node does not average prompts or images.
+- Blank prompts remain blank. This node does not average prompts or images.
 - The count selector uses native dynamic inputs, up to ComfyUI Autogrow's
   100-image limit. Increasing it preserves existing links and prompt drafts;
   decreasing it removes later image links. Prompt drafts survive save/reload.
@@ -179,6 +174,16 @@ This tests endpoint timing; it does not guarantee motion through the image.
 This is a separate experiment; existing I2V and prompt-travel nodes are unchanged.
 CPU native-sampler tests cover guide placement, carryover and checkpoint resume;
 full-model transition quality still needs testing.
+
+## H3 FLF Motion Continuity (Beta)
+
+Optional node between **FLF Continuation Schedule** and its guider.
+Positive offsets place destination VAE images earlier; negative offsets place
+them beyond the window. Widget arrows and typed edits snap to whole 17-frame
+groups: ..., -34, -17, 0, 17, 34, ... . Existing saved and connected/API offsets
+remain supported. Shared junction anchors follow the same shift when enabled.
+Zero retains original timing. Qwen context, duration and cycle spacing stay
+unchanged; moving the anchor does not guarantee motion through the image.
 
 ## H3 Continuation I2V Schedule (Beta)
 

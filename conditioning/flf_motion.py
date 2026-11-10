@@ -13,7 +13,7 @@ class H3FLFMotionContinuity(io.ComfyNode):
             description="Experimental endpoint timing for an FLF continuation schedule. Keeps image/text encodings and duration unchanged; moves the VAE anchor positions inside or beyond each generation window.",
             inputs=[io.Conditioning.Input("conditioning"),
                     io.Int.Input("endpoint_inset_frames", default=0, min=-9999, max=9999,
-                        tooltip="Positive places each destination image this many frames BEFORE the window ends, leaving room to move past it. Negative places it beyond the window. 0 retains original timing. Shared junction anchors move with their original endpoint.")],
+                        tooltip="Positive places each destination image BEFORE the window ends; negative places it beyond the window. Arrows and typed edits snap to whole 17-frame groups. 0 retains original timing. Connected/API offsets remain unrestricted. Shared junction anchors follow their original endpoint.")],
             outputs=[io.Conditioning.Output(display_name="positive")])
 
     @classmethod

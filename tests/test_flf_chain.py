@@ -47,7 +47,7 @@ class FLFChainTests(unittest.TestCase):
             torch.testing.assert_close(a, b, rtol=0, atol=0)
         info = H3FLFContinuationSchedule.GET_NODE_INFO_V1()
         option = info["input"]["required"]["image_count"][1]["options"][1]
-        self.assertTrue(option["inputs"]["optional"]["reanchor_junction"][1]["default"])
+        self.assertFalse(option["inputs"]["optional"]["reanchor_junction"][1]["default"])
         self.assertEqual(count, 2)
 
     def test_no_reanchor_changes_only_later_vae_guide_lists_on_actual_timeline(self):

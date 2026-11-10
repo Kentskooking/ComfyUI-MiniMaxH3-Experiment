@@ -12,7 +12,7 @@ entry point. Node schemas and their nearby implementation stay together.
 | [`latents/`](../latents/) | Native AV/video latent compositing and frame-mask conversion to latent groups. |
 | [`sampling/`](../sampling/) | Guiders, attention routing/cache, and continuation/checkpoint handling. |
 | [`timeline/`](../timeline/) | Virtual head start and generated video/audio position offsets. |
-| [`web/`](../web/) | Curve previews and synchronized offset widgets. |
+| [`web/`](../web/) | Curve previews, synchronized offsets, and frame-boundary controls. |
 | [`tests/`](../tests/) | Routing, tensor, sampler, persistence, and workflow-compatibility checks. |
 | [`example_workflows/`](../example_workflows/) | Shareable workflow JSONs and their bundled mask asset. |
 
@@ -83,6 +83,10 @@ From the ComfyUI checkout, using its verified project interpreter on Windows:
 The suite defaults to CPU and uses small native models. For approved GPU tests,
 set `H3_EXPERIMENT_TEST_DEVICE` to the intended CUDA device. No model downloads
 or full-size renders are needed for import/layout changes.
+
+`tests/test_frame_controls.mjs` checks numeric snapping and arrow stepping with
+Node's built-in test runner. Browser checks also cover native widget interaction
+and FLF dynamic-input save/reload.
 
 When moving code, update relative imports and test module paths together. Keep
 root registration, node schemas, browser asset paths, and example workflows

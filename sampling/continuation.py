@@ -346,7 +346,7 @@ class H3ContinuationSampler:
         }, "optional": {
             "resume_state": ("H3_CONTINUATION_STATE",),
             "editable_tail_frames": ("INT", {"default": 0, "min": 0, "max": 9999,
-                "tooltip": "Allow the next cycle to revise this many frames at the end of the carried overlap, keeping the revised AV tail in the final output. Rounds up to a native video latent boundary, capped at context_frames. 0 keeps the original protected overlap. Try 17."}),
+                "tooltip": "Allow the next cycle to revise the end of the carried overlap. Arrows visit exact latent boundaries; typed values snap to the nearest boundary. Connected/API values retain upward rounding, capped at context_frames. 0 protects the whole overlap. Try 17."}),
             "editable_tail_strength": ("FLOAT", {"default": .5, "min": 0., "max": 1., "step": .01,
                 "tooltip": "Denoise-mask strength for the editable video AND audio tail. 0 preserves it; 1 permits full regeneration. New frames still use full strength. Only applies after the first cycle."}),
             "editable_tail_profile": (["flat", "ramp"], {"default": "flat",
