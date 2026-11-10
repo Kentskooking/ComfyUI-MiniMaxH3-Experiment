@@ -93,6 +93,9 @@ Old nodes are unchanged.
   earlier 22 carried frames remain locked. `editable_tail_strength` controls
   the video and audio denoise mask (0 preserves, 1 fully regenerates; default .5).
   Cycle 1 and total duration stay unchanged. The report shows the effective length.
+  `editable_tail_profile=flat` retains uniform strength. Optional `ramp` rises
+  through four strength levels across the editable tail, keeping more of its
+  earlier motion context. Both video and audio use the selected profile.
   With an FLF chain, disable `reanchor_junction` to avoid re-pinning the editable
   junction to the same image. Revised endpoints may match that image less closely.
 - Regional guiders keep joint attention; the masked guider keeps its separate
@@ -155,6 +158,15 @@ No masks are required. Use the FL2VA model and its matching LoRA.
   original behavior and the default for existing workflows.
 - Connect the cycles output for one pass through the images. Fewer sampler
   cycles run only the initial transitions; extra cycles repeat the last pair.
+
+## H3 FLF Motion Continuity (Beta)
+
+Optional node between **FLF Continuation Schedule** and its guider.
+`endpoint_inset_frames=17` places each destination VAE image 17 frames before
+the window ends; `-17` places it 17 frames beyond the window. Shared junction
+anchors, when enabled, follow the same shift. Zero retains original timing.
+Qwen embeddings, prompts, latent duration and cycle spacing stay unchanged.
+This tests endpoint timing; it does not guarantee motion through the image.
   Blank prompts remain blank. This node does not average prompts or images.
 - The count selector uses native dynamic inputs, up to ComfyUI Autogrow's
   100-image limit. Increasing it preserves existing links and prompt drafts;

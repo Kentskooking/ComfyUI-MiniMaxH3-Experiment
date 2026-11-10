@@ -208,7 +208,8 @@ def fit_editable_tail(requested, context):
     return frames, steps
 
 
-def carry_prefix(template, history, start_frame, window, context, editable_tail_frames=0, editable_tail_strength=.5):
+def carry_prefix(template, history, start_frame, window, context, editable_tail_frames=0,
+                 editable_tail_strength=.5, editable_tail_profile="flat"):
     video, audio = av_streams(template)
     previous_video, previous_audio = av_streams(history)
     video = torch.zeros_like(video)
@@ -225,6 +226,17 @@ def carry_prefix(template, history, start_frame, window, context, editable_tail_
         fixed_audio = audio_tick(start_frame + context - tail_frames) - audio_tick(start_frame)
         video_mask[:, :, video_steps - tail_steps:video_steps] = editable_tail_strength
         audio_mask[..., fixed_audio:audio_steps] = editable_tail_strength
+        if editable_tail_profile == "ramp":
+            # Four strength levels keep H3's per-row timestep modulation bounded.
+            cursor = context - tail_frames
+            for row in range(video_steps - tail_steps, video_steps):
+                span = FRAME_PER_TOKEN[row % len(FRAME_PER_TOKEN)]
+                progress = (cursor + span / 2 - (context - tail_frames)) / tail_frames
+                video_mask[:, :, row] *= math.ceil(progress * 4) / 4
+                cursor += span
+            count = audio_steps - fixed_audio
+            for tick in range(count):
+                audio_mask[..., fixed_audio + tick] *= math.ceil((tick + .5) / count * 4) / 4
     return {"samples": comfy.nested_tensor.NestedTensor((video, audio)),
             "noise_mask": comfy.nested_tensor.NestedTensor((video_mask, audio_mask))}
 
@@ -337,6 +349,8 @@ class H3ContinuationSampler:
                 "tooltip": "Allow the next cycle to revise this many frames at the end of the carried overlap, keeping the revised AV tail in the final output. Rounds up to a native video latent boundary, capped at context_frames. 0 keeps the original protected overlap. Try 17."}),
             "editable_tail_strength": ("FLOAT", {"default": .5, "min": 0., "max": 1., "step": .01,
                 "tooltip": "Denoise-mask strength for the editable video AND audio tail. 0 preserves it; 1 permits full regeneration. New frames still use full strength. Only applies after the first cycle."}),
+            "editable_tail_profile": (["flat", "ramp"], {"default": "flat",
+                "tooltip": "flat retains the original uniform tail strength. ramp increases through four levels toward editable_tail_strength at the end, retaining more of the earlier tail as motion context."}),
         },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}
 
@@ -348,7 +362,8 @@ class H3ContinuationSampler:
 
     def sample(self, noise, guider, sampler, sigmas, latent_image, cycles=2, context_frames=39,
                mask_playback="loop", save_checkpoints=True, checkpoint_prefix="h3_continuation/run",
-               resume_state=None, prompt=None, extra_pnginfo=None, editable_tail_frames=0, editable_tail_strength=.5):
+               resume_state=None, prompt=None, extra_pnginfo=None, editable_tail_frames=0, editable_tail_strength=.5,
+               editable_tail_profile="flat"):
         if not isinstance(guider, (H3RegionalGuider, H3MaskedGuider)):
             raise ValueError("Connect H3 Regional Attention, Regional Interaction, or Masked Conditioning Guider to this sampler.")
         masked = isinstance(guider, H3MaskedGuider)
@@ -388,7 +403,7 @@ class H3ContinuationSampler:
         report = [f"Window {window} frames; context {context}; cycles {completed} -> {max(cycles, completed)}.",
                   "Direct AV carry; sampler requests no decode or explicit model unload. External preview patches still apply. Resume uses connected model/conditioning."]
         if tail_frames:
-            report.append(f"Editable AV tail: {tail_frames} frames (requested {editable_tail_frames}), strength {editable_tail_strength:g}; "
+            report.append(f"Editable AV tail: {tail_frames} frames (requested {editable_tail_frames}), strength {editable_tail_strength:g}, {editable_tail_profile}; "
                           f"first {context - tail_frames} context frames protected. Revised tail replaces previous output from cycle 2 onward.")
         steps = sigmas.numel() - 1
         progress = comfy.utils.ProgressBar(max(0, cycles - completed) * steps)
@@ -404,7 +419,7 @@ class H3ContinuationSampler:
                 started = perf_counter()
                 start = state["frames"] - context if state else 0
                 target = carry_prefix(latent_image, state["latent"], start, window, context,
-                                      tail_frames, editable_tail_strength) if state else latent_image
+                                      tail_frames, editable_tail_strength, editable_tail_profile) if state else latent_image
                 prompt_choices = None
                 if scheduled:
                     metadata = (window_sources(sources, start, window, guider.mask_space, mask_playback) if start else
@@ -455,6 +470,8 @@ class H3ContinuationSampler:
                          "last_seed": current_noise.seed}
                 if tail_frames:
                     state.update(editable_tail_frames=tail_frames, editable_tail_strength=editable_tail_strength)
+                    if editable_tail_profile != "flat":
+                        state["editable_tail_profile"] = editable_tail_profile
                 validate_state(state)
                 save_started = perf_counter()
                 checkpoint = save_state(state, checkpoint_prefix, prompt, extra_pnginfo) if save_checkpoints else None

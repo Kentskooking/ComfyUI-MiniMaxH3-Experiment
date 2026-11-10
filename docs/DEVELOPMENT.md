@@ -50,6 +50,9 @@ entry point. Node schemas and their nearby implementation stay together.
   The existing sampler selects each pair without new encode/decode work.
   [`web/flf_chain.js`](../web/flf_chain.js) retains prompt drafts and places
   the native Autogrow image sockets beside their transition sections.
+- [`flf_motion.py`](../conditioning/flf_motion.py): optional signed endpoint
+  inset metadata for FLF schedules; `prepare_prompt_blends` applies it to
+  absolute anchor positions. No model patch or re-encoding is needed.
 
 Masks flow from `masks/` through ComfyUI's Conditioning Set Mask into the guider.
 The continuation sampler selects each cycle's mask window. The `composite_mask`

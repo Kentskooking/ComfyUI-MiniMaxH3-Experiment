@@ -144,10 +144,11 @@ def prepare_prompt_blends(sources, cycles, window, context):
             continue
         if schedule.get("frame_chain"):
             entries = []
+            inset = schedule.get("endpoint_inset_frames", 0)
             for cycle in range(cycles):
                 embedding, metadata = schedule["entries"][min(cycle, len(schedule["entries"]) - 1)]
                 start = cycle * (window - context)
-                positions = (start + context - 1 if cycle else 0, start + window - 1)
+                positions = (start + context - 1 - inset if cycle else 0, start + window - 1 - inset)
                 anchors = [{**anchor, "resolved_frame_index": position}
                            for anchor, position in zip(metadata["minimax_keyframes"], positions)]
                 if cycle and not schedule.get("reanchor_junction", True):
