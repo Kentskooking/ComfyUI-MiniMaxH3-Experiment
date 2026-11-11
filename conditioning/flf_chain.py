@@ -24,7 +24,7 @@ class H3FLFContinuationSchedule(io.ComfyNode):
             node_id="H3ExperimentsFLFContinuationSchedule",
             display_name="H3 FLF Continuation Schedule (Beta)",
             category="MiniMax H3 Experiments/continuation",
-            description="N images and N-1 motion prompts. Each continuation cycle uses consecutive images as real VAE anchors and Qwen context. The shared image stays at the previous endpoint inside the carried overlap. Connect cycles to H3 Continuation Sampler.",
+            description="N images and N-1 motion prompts. Loop all adds a last-to-first prompt and a closing cycle using generated AV context. Normal transitions use consecutive VAE image anchors and Qwen context. Connect cycles to H3 Continuation Sampler.",
             inputs=[
                 io.Clip.Input("clip"), io.Vae.Input("vae"),
                 io.Int.Input("width", default=1024, min=32, max=16384, step=32),
@@ -38,13 +38,19 @@ class H3FLFContinuationSchedule(io.ComfyNode):
                 io.String.Input("shared_prompt_text", default="", optional=True, multiline=True,
                     dynamic_prompts=True, display_name="Shared motion prompt",
                     tooltip="Motion prompt used for every transition when shared prompt is on. Each image pair still gets its own image-aware encoding."),
+                io.Boolean.Input("loop_all", default=False, optional=True, display_name="loop all",
+                    tooltip="Add a last-to-first transition using the generated opening AV context. Connect cycles to the sampler, then use H3 Loop Output Trim after decoding."),
+                io.String.Input("loop_prompt", default="", optional=True, multiline=True,
+                    dynamic_prompts=True, display_name="Last image to first image",
+                    tooltip="Motion for closing the loop. Shared prompt overrides this when enabled."),
             ],
             outputs=[io.Conditioning.Output(display_name="positive"), io.Latent.Output(),
-                     io.Int.Output(display_name="cycles", tooltip="Image count minus one. Connect to the continuation sampler.")],
+                     io.Int.Output(display_name="cycles", tooltip="Image count minus one, or image count with loop all. Connect to the continuation sampler.")],
         )
 
     @classmethod
-    def execute(cls, clip, vae, width, height, length, image_count, shared_prompt=False, shared_prompt_text=""):
+    def execute(cls, clip, vae, width, height, length, image_count, shared_prompt=False, shared_prompt_text="",
+                loop_all=False, loop_prompt=""):
         count = int(image_count["image_count"])
         latent, frames = _empty_av_latent(width, height, length)
         images, anchors = [], []
@@ -55,18 +61,21 @@ class H3FLFContinuationSchedule(io.ComfyNode):
             images.append(image)
             anchors.append(vae.encode(image))
         entries = []
-        for index in range(count - 1):
-            prompt = shared_prompt_text if shared_prompt else image_count.get(f"prompt_{index + 1}", "")
-            result = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=images[index:index + 2]))
+        for index in range(count if loop_all else count - 1):
+            following = (index + 1) % count
+            prompt = shared_prompt_text if shared_prompt else (loop_prompt if following == 0 else image_count.get(f"prompt_{index + 1}", ""))
+            result = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=[images[index], images[following]]))
             if len(result) != 1:
                 raise ValueError("H3 FLF continuation needs one encoding per transition, without CLIP timestep hooks.")
             context, metadata = result[0]
             entries.append([context, {**metadata, "minimax_keyframes": [
                 {"resolved_frame_index": 0, "latent": anchors[index]},
-                {"resolved_frame_index": frames - 1, "latent": anchors[index + 1]},
+                {"resolved_frame_index": frames - 1, "latent": anchors[following]},
             ]}])
         context, metadata = entries[0]
         schedule = {"distribution": "per_cycle", "entries": entries, "frame_chain": True}
+        if loop_all:
+            schedule["loop_all"] = True
         if not image_count.get("reanchor_junction", True):
             schedule["reanchor_junction"] = False
-        return io.NodeOutput([[context, {**metadata, SCHEDULE_KEY: schedule}]], latent, count - 1)
+        return io.NodeOutput([[context, {**metadata, SCHEDULE_KEY: schedule}]], latent, len(entries))

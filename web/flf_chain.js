@@ -1,11 +1,11 @@
 import { app } from "../../scripts/app.js";
 
-const promptName = /^image_count\.prompt_\d+$/;
+const promptName = /^(image_count\.prompt_\d+|loop_prompt)$/;
 
 function widgetNames(count) {
     return ["width", "height", "length", "image_count",
         ...Array.from({ length: count - 1 }, (_, i) => `image_count.prompt_${i + 1}`),
-        "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text"];
+        "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt"];
 }
 
 function rememberPrompts(node) {
@@ -19,6 +19,8 @@ function rebuildSections(node) {
     node.widgets = node.widgets.filter(widget => widget.type !== "h3_flf_header");
     const shared = node.widgets.find(widget => widget.name === "shared_prompt");
     const sharedText = node.widgets.find(widget => widget.name === "shared_prompt_text");
+    const loop = node.widgets.find(widget => widget.name === "loop_all");
+    const useLoop = loop?.value === true;
     const useShared = shared?.value === true;
     if (sharedText) {
         sharedText.hidden = !useShared;
@@ -40,12 +42,12 @@ function rebuildSections(node) {
     }
     const saved = node.properties.h3_flf_prompts ??= {};
     const count = Number(node.widgets.find(widget => widget.name === "image_count").value);
-    const controls = [reanchor, shared, sharedText].filter(Boolean);
+    const controls = [reanchor, shared, loop, sharedText].filter(Boolean);
     const prompts = node.widgets.filter(widget => promptName.test(widget.name));
     node.widgets = node.widgets.filter(widget => !controls.includes(widget) && !prompts.includes(widget));
     node.widgets.push(...controls);
     for (let index = 1; index <= count; index++) {
-        const prompt = prompts.find(widget => widget.name === `image_count.prompt_${index}`);
+        const prompt = prompts.find(widget => widget.name === (index === count ? "loop_prompt" : `image_count.prompt_${index}`));
         if (prompt) {
             if (Object.hasOwn(saved, prompt.name)) prompt.value = saved[prompt.name];
             if (!prompt.h3FLFCallback) {
@@ -56,7 +58,7 @@ function rebuildSections(node) {
                 };
                 prompt.h3FLFCallback = true;
             }
-            prompt.hidden = useShared;
+            prompt.hidden = useShared || (index === count && !useLoop);
             prompt.computeLayoutSize = () => ({ minHeight: 140, maxHeight: 200 });
         }
         const header = {
@@ -69,7 +71,7 @@ function rebuildSections(node) {
                 ctx.beginPath(); ctx.moveTo(12, y + 3); ctx.lineTo(width - 12, y + 3); ctx.stroke();
                 ctx.fillStyle = "#d3e7ec";
                 ctx.font = "bold 13px sans-serif";
-                ctx.fillText(index < count ? `IMAGE ${index}  /  ${useShared ? "Shared motion to" : "Motion to"} image ${index + 1}` : `IMAGE ${index}  /  Final endpoint`, 14, y + 21);
+                ctx.fillText(index < count || useLoop ? `IMAGE ${index}  /  ${useShared ? "Shared motion to" : "Motion to"} image ${index < count ? index + 1 : 1}` : `IMAGE ${index}  /  Final endpoint`, 14, y + 21);
                 ctx.restore();
             },
         };
@@ -99,12 +101,11 @@ app.registerExtension({
                 });
                 return result;
             };
-            const shared = this.widgets.find(widget => widget.name === "shared_prompt");
-            if (shared) {
-                const callback = shared.callback;
-                shared.callback = (...args) => {
+            for (const control of this.widgets.filter(widget => ["shared_prompt", "loop_all"].includes(widget.name))) {
+                const callback = control.callback;
+                control.callback = (...args) => {
                     rememberPrompts(this);
-                    const result = callback?.apply(shared, args);
+                    const result = callback?.apply(control, args);
                     rebuildSections(this);
                     return result;
                 };

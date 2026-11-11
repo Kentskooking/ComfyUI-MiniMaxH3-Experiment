@@ -30,6 +30,12 @@ entry point. Node schemas and their nearby implementation stay together.
   clock rebases every non-text attention segment by the same temporal offset,
   preserving relative AV/anchor positions and absolute audio-tick rounding.
   The existing model-patcher wrapper owns this; global bookkeeping is unchanged.
+  FLF `loop_all` adds a two-sided closing target: carried past context and a
+  copy of the opening AV context. Shared editable-tail settings open its leading
+  edge with a reversed ramp (or flat strength); suffix checks cover only the
+  remaining protected region. Each edge fits its native latent boundaries and
+  absolute audio ticks. Closed checkpoints retain the full
+  decode-safe timeline and record `loop_trim_frames`/`loop_window_frames`.
 - [`prompt_schedule.py`](../conditioning/prompt_schedule.py): encodes per-branch
   prompts upstream. The continuation sampler selects entries by absolute cycle,
   rebuilds regional token lengths or masked overlap pairs, and invalidates text
@@ -61,6 +67,9 @@ entry point. Node schemas and their nearby implementation stay together.
 - [`video_length.py`](../timeline/video_length.py): snaps a window length to
   `5 + 17*n` and returns frames/seconds. `web/video_length.js` links the editable
   seconds display to the single saved frame input.
+- [`loop_output.py`](../timeline/loop_output.py): removes the recorded opening
+  overlap from decoded video/audio, once. Keep this after native decoders;
+  cropping that overlap in latent space breaks their full-window frame grid.
 
 Masks flow from `masks/` through ComfyUI's Conditioning Set Mask into the guider.
 The continuation sampler selects each cycle's mask window. The `composite_mask`

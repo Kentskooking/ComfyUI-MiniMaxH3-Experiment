@@ -164,7 +164,7 @@ and cycles. Three images run **A -> B**, then **B -> C**. Connect `positive` to
 an H3 guider, `LATENT` to H3 Continuation Sampler, and `cycles` to its cycle input.
 No masks are required. Use the FL2VA model and its matching LoRA.
 
-- **re-anchor junction** and **shared prompt** sit above the image sections.
+- **re-anchor junction**, **shared prompt**, and **loop all** sit above the image sections.
   Shared prompt off keeps one motion box per transition. On shows one shared
   box above the images and applies its text to every pair; each pair still
   receives its own image-aware encoding. Both shared and individual drafts
@@ -198,6 +198,45 @@ No masks are required. Use the FL2VA model and its matching LoRA.
 This is a separate experiment; existing I2V and prompt-travel nodes are unchanged.
 CPU native-sampler tests cover guide placement, carryover and checkpoint resume;
 full-model transition quality still needs testing.
+
+### Loop all
+
+Off by default. On adds a **last image -> first image** motion prompt and one
+closing cycle: N images produce N cycles. Shared prompt also covers this
+transition. Connect the chain's **cycles** output to the sampler; no duplicated
+first image is needed in the image slots.
+
+The closing cycle uses the generated AV tail as past context and a copy of
+the opening AV context as its future suffix. Both are present during denoising;
+the closing pair still supplies Qwen image/text context, but no still-image
+VAE anchors. Endpoint inset continues to apply to the earlier transitions.
+The existing editable-tail frames, strength and profile also control the
+entrance to that opening copy. `ramp` decreases toward the protected end;
+`flat` uses uniform strength. With 22 editable frames and context 39, the first
+22 opening frames can change and the last 17 stay protected. Zero frames or
+strength locks the whole opening. Leading latent boundaries differ from tail
+boundaries: the entrance rounds up when needed (21 becomes 22; 17 and 22 stay
+exact). The report shows its effective length. Editing the entire context leaves
+no protected loop seam. Seam quality still needs a render test.
+
+The closing window is `max(window, 2*context + 29)` so both contexts fit with
+room for new motion. Short windows therefore cost more for the closing cycle.
+Checkpoints before closure can resume normally; a closed checkpoint is final.
+
+**Output wiring:** decode the sampler's full sequence normally, then connect
+the decoded images, optional decoded audio, and sampler's **continuation_state**
+to **H3 Loop Output Trim (Beta)**. Send its images/audio to Video Combine.
+The trim node removes the first `context` frames and matching audio, retaining
+their generated copy at the end. It uses recorded ranges, not image matching,
+and performs no blending or sampling. Without loop mode it passes through.
+
+The native decoder needs the untrimmed `5 + 17*n` frame layout, so duplicate
+removal happens after decoding. Output starts one context window into the
+original generation; the closing segment wraps back through its opening.
+Three images, window 56/context 39 produce 141 decoded frames, then 102 loop
+frames (4.25 seconds). Do not trim, resize the frame batch, or retime audio
+before this node. Native-sampler and UI-state tests pass; full-model loop
+quality and the decoded playback seam still need render testing.
 
 ## H3 FLF Motion Continuity (Beta)
 

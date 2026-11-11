@@ -211,6 +211,14 @@ def fit_editable_tail(requested, context):
     return frames, steps
 
 
+def fit_editable_head(requested, context):
+    frames = steps = 0
+    while frames < min(max(0, requested), context):
+        frames += FRAME_PER_TOKEN[steps % len(FRAME_PER_TOKEN)]
+        steps += 1
+    return frames, steps
+
+
 def carry_prefix(template, history, start_frame, window, context, editable_tail_frames=0,
                  editable_tail_strength=.5, editable_tail_profile="flat"):
     video, audio = av_streams(template)
@@ -266,6 +274,52 @@ def append_future(history, result, context, editable_tail_frames=0):
     return {"samples": combined}, video_error, audio_error
 
 
+def loop_target(template, history, start, window, context, tail_frames, strength, profile):
+    video, audio = av_streams(template)
+    template = {"samples": comfy.nested_tensor.NestedTensor((
+        video.new_zeros((*video.shape[:2], video_latent_t(window), *video.shape[3:])), audio))}
+    target = carry_prefix(template, history, start, window, context, tail_frames, strength, profile)
+    video, audio = av_streams(target)
+    opening_video, opening_audio = av_streams(history)
+    vt, at = video_latent_t(context), audio_tick(context)
+    video[:, :, -vt:] = opening_video[:, :, :vt].to(video)
+    audio[..., -at:] = opening_audio[..., :at].to(audio)
+    video_mask, audio_mask = target["noise_mask"].tensors
+    opening_vm, opening_am = video_mask[:, :, -vt:], audio_mask[..., -at:]
+    opening_vm.zero_()
+    opening_am.zero_()
+    head_frames, head_steps = fit_editable_head(tail_frames, context) if strength else (0, 0)
+    if head_steps:
+        opening_start = start + window - context
+        head_audio = audio_tick(opening_start + head_frames) - audio_tick(opening_start)
+        opening_vm[:, :, :head_steps] = strength
+        opening_am[..., :head_audio] = strength
+        if profile == "ramp":
+            cursor = 0
+            for row in range(head_steps):
+                span = FRAME_PER_TOKEN[row % len(FRAME_PER_TOKEN)]
+                progress = (cursor + span / 2) / head_frames
+                opening_vm[:, :, row] *= math.ceil((1 - progress) * 4) / 4
+                cursor += span
+            for tick in range(head_audio):
+                opening_am[..., tick] *= math.ceil((head_audio - tick - .5) / head_audio * 4) / 4
+    return target
+
+
+def check_loop_suffix(history, result, context, editable_head_frames=0):
+    opening_video, opening_audio = av_streams(history)
+    video, audio = av_streams(result)
+    vt, at = video_latent_t(context), audio_tick(context)
+    head_frames, head_steps = fit_editable_head(editable_head_frames, context)
+    opening_start = frame_count(opening_video) + frame_count(video) - 2 * context
+    head_audio = audio_tick(opening_start + head_frames) - audio_tick(opening_start)
+    previous = (opening_video[:, :, head_steps:vt].to(video), opening_audio[..., head_audio:at].to(audio))
+    current = (video[:, :, -vt:][:, :, head_steps:], audio[..., -at:][..., head_audio:])
+    if any(not torch.allclose(a, b, rtol=1e-5, atol=1e-5) for a, b in zip(current, previous)):
+        raise RuntimeError("H3 loop changed the protected opening context; checkpoint not advanced.")
+    return tuple((a - b).abs().max().item() if a.numel() else 0. for a, b in zip(current, previous))
+
+
 def output_path(path):
     root = Path(folder_paths.get_output_directory()).resolve()
     resolved = (root / path).resolve()
@@ -279,6 +333,10 @@ def validate_state(state):
     if frame_count(video) != state["frames"] or audio.shape[-1] != audio_tick(state["frames"]):
         raise ValueError("H3 checkpoint tensor lengths do not match its saved timeline.")
     expected = state["window_frames"] + (state["completed_cycles"] - 1) * (state["window_frames"] - state["context_frames"])
+    if state.get("loop_closed"):
+        expected += state["loop_window_frames"] - state["window_frames"]
+        if state["loop_trim_frames"] != state["context_frames"]:
+            raise ValueError("H3 loop checkpoint has an invalid opening overlap.")
     if state["completed_cycles"] < 1 or expected != state["frames"]:
         raise ValueError("H3 checkpoint cycle count does not match its saved timeline.")
 
@@ -349,11 +407,11 @@ class H3ContinuationSampler:
         }, "optional": {
             "resume_state": ("H3_CONTINUATION_STATE",),
             "editable_tail_frames": ("INT", {"default": 0, "min": 0, "max": 9999,
-                "tooltip": "Allow the next cycle to revise the end of the carried overlap. Arrows visit exact latent boundaries; typed values snap to the nearest boundary. Connected/API values retain upward rounding, capped at context_frames. 0 protects the whole overlap. Try 17."}),
+                "tooltip": "Allow the next cycle to revise the end of the carried overlap. Loop closure also revises this many frames at the entrance to the copied opening, rounding up to its latent boundary. Arrows visit exact tail boundaries; typed values snap to the nearest. Connected/API values round up, capped at context_frames. 0 protects the whole overlap. Try 17."}),
             "editable_tail_strength": ("FLOAT", {"default": .5, "min": 0., "max": 1., "step": .01,
-                "tooltip": "Denoise-mask strength for the editable video AND audio tail. 0 preserves it; 1 permits full regeneration. New frames still use full strength. Only applies after the first cycle."}),
+                "tooltip": "Denoise-mask strength for the editable video AND audio tail and, during loop closure, the copied opening's entrance. 0 preserves it; 1 permits full regeneration. New frames still use full strength. Only applies after the first cycle."}),
             "editable_tail_profile": (["flat", "ramp"], {"default": "flat",
-                "tooltip": "flat retains the original uniform tail strength. ramp increases through four levels toward editable_tail_strength at the end, retaining more of the earlier tail as motion context."}),
+                "tooltip": "flat uses uniform strength. ramp rises through four levels toward editable_tail_strength at the tail's end. During loop closure the opening entrance uses the opposite ramp: strongest at entry, decreasing toward its protected suffix."}),
             "model_clock": (["global", "window_local"], {"default": "global",
                 "tooltip": "global keeps the original advancing model timeline. window_local rebases video, audio and image/reference positions together for each window while text/Qwen context stays local. Preserves endpoint offsets, carried tensors, editable tails, masks, seeds and output timing. Experimental; compare with the same seed."}),
         },
@@ -399,6 +457,13 @@ class H3ContinuationSampler:
             state = resume_state.copy()
         completed = state["completed_cycles"] if state else 0
         original_sources = guider.original_conds["positive"][:guider.condition_count] if masked else guider.sources
+        loop_all = any(source.get(SCHEDULE_KEY, {}).get("loop_all", False) for source in original_sources)
+        if loop_all and cycles < 2:
+            raise ValueError("Loop all needs an opening cycle and a closing cycle. Connect the FLF chain's cycles output.")
+        if state and state.get("loop_closed") and cycles > completed:
+            raise ValueError("This loop checkpoint is already closed. Resume from a checkpoint before the closing cycle to extend it.")
+        # Whole temporal groups keep both 39+51k-frame contexts aligned, with a free bridge between them.
+        closing_window = max(window, 2 * context + 29) if loop_all else window
         if cycles > completed:
             original_sources = prepare_prompt_blends(original_sources, cycles, window, context)
         scheduled = any(source.get(SCHEDULE_KEY) for source in original_sources)
@@ -426,11 +491,17 @@ class H3ContinuationSampler:
                 comfy.model_management.throw_exception_if_processing_interrupted()
                 started = perf_counter()
                 start = state["frames"] - context if state else 0
-                target = carry_prefix(latent_image, state["latent"], start, window, context,
-                                      tail_frames, editable_tail_strength, editable_tail_profile) if state else latent_image
+                closing = loop_all and index == cycles - 1
+                cycle_window = closing_window if closing else window
+                if closing:
+                    target = loop_target(latent_image, state["latent"], start, cycle_window, context,
+                                         tail_frames, editable_tail_strength, editable_tail_profile)
+                else:
+                    target = carry_prefix(latent_image, state["latent"], start, window, context,
+                                          tail_frames, editable_tail_strength, editable_tail_profile) if state else latent_image
                 prompt_choices = None
                 if scheduled:
-                    metadata = (window_sources(sources, start, window, guider.mask_space, mask_playback) if start else
+                    metadata = (window_sources(sources, start, cycle_window, guider.mask_space, mask_playback) if start else
                                 original_sources)
                     conditioning = [[embedding, {key: value for key, value in source.items()
                                      if key not in ("cross_attn", "model_conds", "uuid")}]
@@ -470,12 +541,17 @@ class H3ContinuationSampler:
                 result = {"samples": samples.to(comfy.model_management.intermediate_device())}
                 sample_finished = perf_counter()
                 errors = ""
+                if closing:
+                    opening_video_error, opening_audio_error = check_loop_suffix(state["latent"], result, context, tail_frames)
+                    errors = f"; protected-opening max error video={opening_video_error:.3g}, audio={opening_audio_error:.3g}"
                 if state:
                     result, video_error, audio_error = append_future(state["latent"], result, context, tail_frames)
-                    errors = f"; preserved-prefix max error video={video_error:.3g}, audio={audio_error:.3g}"
-                state = {"latent": result, "frames": start + window, "completed_cycles": index + 1,
+                    errors += f"; preserved-prefix max error video={video_error:.3g}, audio={audio_error:.3g}"
+                state = {"latent": result, "frames": start + cycle_window, "completed_cycles": index + 1,
                          "window_frames": window, "context_frames": context, "mask_playback": mask_playback,
                          "last_seed": current_noise.seed, "model_clock": model_clock}
+                if closing:
+                    state.update(loop_closed=True, loop_window_frames=cycle_window, loop_trim_frames=context)
                 if tail_frames:
                     state.update(editable_tail_frames=tail_frames, editable_tail_strength=editable_tail_strength)
                     if editable_tail_profile != "flat":
@@ -491,6 +567,13 @@ class H3ContinuationSampler:
                     line += "; branch prompts " + ", ".join(f"{bank + 1}={choice}" for bank, choice in enumerate(prompt_choices))
                 if checkpoint:
                     line += "\n" + checkpoint
+                if closing:
+                    head_frames, _ = fit_editable_head(tail_frames, context)
+                    line += (f"\nLoop bridge: {cycle_window} frames, {context} frames of context at each end. "
+                             f"Opening entrance: {head_frames} editable frames, strength {editable_tail_strength:g}, {editable_tail_profile}; "
+                             f"last {context - head_frames} frames protected. "
+                             f"Use H3 Loop Output Trim after decoding: remove the first {context} frames and matching audio; "
+                             f"loop duration {(state['frames'] - context) / FPS:.3f}s.")
                 report.append(line)
                 logging.info("[H3 continuation] %s", line)
             if preparation.enabled:
