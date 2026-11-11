@@ -202,19 +202,14 @@ full-model transition quality still needs testing.
 ## H3 FLF Motion Continuity (Beta)
 
 Optional node between **FLF Continuation Schedule** and its guider.
-Positive offsets place intermediate destination VAE images earlier; negative
-offsets place them beyond the window. The last sampler cycle's destination is
-always at the actual last output frame, including single-cycle runs. This follows
-the sampler cycle count, even if the image schedule is shortened or repeated.
-Widget arrows and typed edits snap to whole 17-frame
+Positive offsets place destination VAE images earlier; negative offsets place
+them beyond the window. This applies to every destination, including the final
+one: `-17` places its anchor 17 frames after the output ends, without adding
+output frames. Widget arrows and typed edits snap to whole 17-frame
 groups: ..., -34, -17, 0, 17, 34, ... . Existing saved and connected/API offsets
 remain supported. Shared junction anchors follow the same shift when enabled.
 Zero retains original timing. Qwen context, duration and cycle spacing stay
 unchanged; moving the anchor does not guarantee motion through the image.
-For reproducible resumes, use a checkpoint from the same planned cycle count.
-Extending a completed shorter run keeps its previously generated ending, which
-was conditioned on an unshifted final anchor; it can differ from a longer run
-planned from the start.
 
 ## H3 Continuation I2V Schedule (Beta)
 
