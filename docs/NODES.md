@@ -119,6 +119,12 @@ Old nodes are unchanged.
   remain connected; optional branch prompt schedules change text at cycle boundaries.
   Generated positions advance while original image anchors stay put, except
   for the explicit FLF continuation schedule below.
+- **model_clock:** `global` preserves the original behavior. Experimental
+  `window_local` subtracts each window's start from all timed attention positions
+  together, keeping text/Qwen context local. Endpoint inset, video/audio phase,
+  carried tensors and editable tails stay aligned; masks and stitching remain
+  on the global timeline. Compare both modes with the same seed and inputs.
+  Report frame numbers remain global in both modes.
 - Masks follow the full timeline: `loop` repeats, `hold` keeps the last frame.
   Short sequences first hold to fill the initial window, matching existing routing.
 - Seed is the supplied noise seed plus the zero-based cycle index. The sampler
@@ -139,8 +145,8 @@ path from the report/log, and connect `resume_state`. Set `cycles` to the desire
 **total**, keeping the model, conditioning, seed, window, masks and context settings
 unchanged. A completed count at or above `cycles` only returns the saved sequence.
 The checkpoint contains latents, not model weights or encoded conditioning.
-Editable-tail settings are recorded for reference; resume uses the connected
-controls. Keep them unchanged to reproduce an uninterrupted run.
+Editable-tail and model-clock settings are recorded for reference; resume uses
+the connected controls. Keep them unchanged to reproduce an uninterrupted run.
 
 Requires native joint H3 AV latents and a schedule ending at zero. One cycle
 matches the normal sampler. Continuation needs at least 56 window frames.

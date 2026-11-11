@@ -57,7 +57,7 @@ def fit_context(requested, window):
     return 39 + (cap - 39) // 51 * 51
 
 
-def offset_positions(executor, x, timestep, context, transformer_options, minimax_payload=None, *, start_frame, **kwargs):
+def offset_positions(executor, x, timestep, context, transformer_options, minimax_payload=None, *, start_frame, model_clock="global", **kwargs):
     layout = (minimax_payload or {}).get("layout")
     if not isinstance(layout, PackedLayout):
         raise ValueError("H3 continuation requires the native H3 conditioning layout.")
@@ -68,6 +68,9 @@ def offset_positions(executor, x, timestep, context, transformer_options, minima
             shifted.position_ids[start:stop, 0] += start_frame * FRAME_RESCALE
         elif kind == "audio":
             shifted.position_ids[start:stop, 0] += audio_tick(start_frame)
+        if model_clock == "window_local" and kind != "text":
+            # Translate every timed stream equally, preserving anchor offsets and audio rounding.
+            shifted.position_ids[start:stop, 0] -= start_frame * FRAME_RESCALE
     return executor(x, timestep, context, transformer_options.copy(),
                     minimax_payload={**minimax_payload, "layout": shifted}, **kwargs)
 
@@ -351,6 +354,8 @@ class H3ContinuationSampler:
                 "tooltip": "Denoise-mask strength for the editable video AND audio tail. 0 preserves it; 1 permits full regeneration. New frames still use full strength. Only applies after the first cycle."}),
             "editable_tail_profile": (["flat", "ramp"], {"default": "flat",
                 "tooltip": "flat retains the original uniform tail strength. ramp increases through four levels toward editable_tail_strength at the end, retaining more of the earlier tail as motion context."}),
+            "model_clock": (["global", "window_local"], {"default": "global",
+                "tooltip": "global keeps the original advancing model timeline. window_local rebases video, audio and image/reference positions together for each window while text/Qwen context stays local. Preserves endpoint offsets, carried tensors, editable tails, masks, seeds and output timing. Experimental; compare with the same seed."}),
         },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}
 
@@ -363,7 +368,7 @@ class H3ContinuationSampler:
     def sample(self, noise, guider, sampler, sigmas, latent_image, cycles=2, context_frames=39,
                mask_playback="loop", save_checkpoints=True, checkpoint_prefix="h3_continuation/run",
                resume_state=None, prompt=None, extra_pnginfo=None, editable_tail_frames=0, editable_tail_strength=.5,
-               editable_tail_profile="flat"):
+               editable_tail_profile="flat", model_clock="global"):
         if not isinstance(guider, (H3RegionalGuider, H3MaskedGuider)):
             raise ValueError("Connect H3 Regional Attention, Regional Interaction, or Masked Conditioning Guider to this sampler.")
         masked = isinstance(guider, H3MaskedGuider)
@@ -371,6 +376,8 @@ class H3ContinuationSampler:
             raise ValueError("H3 continuation needs at least one cycle.")
         if mask_playback not in ("loop", "hold"):
             raise ValueError("mask_playback must be loop or hold.")
+        if model_clock not in ("global", "window_local"):
+            raise ValueError("model_clock must be global or window_local.")
         if sigmas.numel() < 2 or sigmas[-1].item() != 0:
             raise ValueError("H3 continuation requires a schedule ending at zero to save a clean continuation state.")
         if save_checkpoints:
@@ -402,6 +409,7 @@ class H3ContinuationSampler:
         sources = resize_source_masks(original_sources, video, window, guider.mask_space) if cycles > max(1, completed) else None
         report = [f"Window {window} frames; context {context}; cycles {completed} -> {max(cycles, completed)}.",
                   "Direct AV carry; sampler requests no decode or explicit model unload. External preview patches still apply. Resume uses connected model/conditioning."]
+        report.append(f"Model clock: {model_clock}. Report frames, masks and stitching stay global; resume uses the selected clock.")
         if tail_frames:
             report.append(f"Editable AV tail: {tail_frames} frames (requested {editable_tail_frames}), strength {editable_tail_strength:g}, {editable_tail_profile}; "
                           f"first {context - tail_frames} context frames protected. Revised tail replaces previous output from cycle 2 onward.")
@@ -449,7 +457,7 @@ class H3ContinuationSampler:
                             current_guider.sources = windowed
                     current_guider.model_patcher.remove_wrappers_with_key(WrappersMP.DIFFUSION_MODEL, "h3_continuation_clock")
                     current_guider.model_patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "h3_continuation_clock",
-                        partial(offset_positions, start_frame=start))
+                        partial(offset_positions, start_frame=start, model_clock=model_clock))
                 current_noise = copy.copy(noise)
                 current_noise.seed = (noise.seed + index) % (2**64)
 
@@ -467,7 +475,7 @@ class H3ContinuationSampler:
                     errors = f"; preserved-prefix max error video={video_error:.3g}, audio={audio_error:.3g}"
                 state = {"latent": result, "frames": start + window, "completed_cycles": index + 1,
                          "window_frames": window, "context_frames": context, "mask_playback": mask_playback,
-                         "last_seed": current_noise.seed}
+                         "last_seed": current_noise.seed, "model_clock": model_clock}
                 if tail_frames:
                     state.update(editable_tail_frames=tail_frames, editable_tail_strength=editable_tail_strength)
                     if editable_tail_profile != "flat":

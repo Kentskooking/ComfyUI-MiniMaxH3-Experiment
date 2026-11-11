@@ -306,6 +306,40 @@ class ContinuationTests(unittest.TestCase):
             self.assertEqual(c.H3LoadContinuationState().load(str(files[0]))[0]["completed_cycles"], 1)
             self.assertFalse(list(Path(directory).rglob("*.tmp")))
 
+    def test_local_clock_preserves_timed_stream_spacing_over_long_chains(self):
+        refs = [{"kind": "image", "latent_h": 4, "latent_w": 6},
+                {"kind": "audio", "ref_audio_t": 2},
+                {"kind": "video", "latent_t": 2, "latent_h": 4, "latent_w": 6, "ref_audio_t": 3}]
+
+        def capture(*args, **kwargs):
+            return kwargs["minimax_payload"]["layout"].position_ids
+
+        for window in (107, 141):
+            for inset in (-17, 17):
+                for cycle in range(20):
+                    start = cycle * (window - 39)
+                    with self.subTest(window=window, inset=inset, cycle=cycle):
+                        keyframes = [{"resolved_frame_index": start + window - 1 - inset,
+                                      "latent": self.fixture.images[0], "audio_latent": torch.zeros(1, 32, 2, 2)}]
+                        layout = PackedLayout(8, video_latent_t(window), 4, 6,
+                            c.audio_tick(start + window) - c.audio_tick(start), keyframes=keyframes, refs=refs)
+                        original = layout.position_ids.clone()
+                        global_pos = c.offset_positions(capture, None, None, None, {}, {"layout": layout}, start_frame=start)
+                        local_pos = c.offset_positions(capture, None, None, None, {}, {"layout": layout},
+                            start_frame=start, model_clock="window_local")
+                        torch.testing.assert_close(layout.position_ids, original, rtol=0, atol=0)
+                        torch.testing.assert_close(local_pos[:, 1:], global_pos[:, 1:], rtol=0, atol=0)
+                        torch.testing.assert_close(local_pos[:8], global_pos[:8], rtol=0, atol=0)
+                        torch.testing.assert_close(local_pos[8:, 0] - local_pos[8, 0],
+                            global_pos[8:, 0] - global_pos[8, 0], rtol=0, atol=1e-10)
+                        for a, b, kind in layout.segments:
+                            if kind == "video":
+                                torch.testing.assert_close(local_pos[a:b], original[a:b], rtol=0, atol=1e-10)
+                            elif kind == "audio":
+                                # Keep the existing sub-tick audio phase, rather than rounding it again locally.
+                                phase = c.audio_tick(start) - start * c.FRAME_RESCALE
+                                torch.testing.assert_close(local_pos[a:b, 0], original[a:b, 0] + phase, rtol=0, atol=1e-10)
+
     def test_changed_protected_prefix_is_not_accepted(self):
         history = self.latent()
         target = c.carry_prefix(history, history, 17, 56, 39)

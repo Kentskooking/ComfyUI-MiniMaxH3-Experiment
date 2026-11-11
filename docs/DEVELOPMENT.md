@@ -26,7 +26,10 @@ entry point. Node schemas and their nearby implementation stay together.
   interaction slider to regional routing.
 - [`continuation.py`](../sampling/continuation.py): advances mask windows and
   timeline positions, protects the previous AV prefix, samples the new suffix,
-  and optionally saves/restores latent checkpoints.
+  and optionally saves/restores latent checkpoints. Optional `window_local`
+  clock rebases every non-text attention segment by the same temporal offset,
+  preserving relative AV/anchor positions and absolute audio-tick rounding.
+  The existing model-patcher wrapper owns this; global bookkeeping is unchanged.
 - [`prompt_schedule.py`](../conditioning/prompt_schedule.py): encodes per-branch
   prompts upstream. The continuation sampler selects entries by absolute cycle,
   rebuilds regional token lengths or masked overlap pairs, and invalidates text

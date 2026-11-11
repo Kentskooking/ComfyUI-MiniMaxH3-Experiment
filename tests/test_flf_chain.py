@@ -148,6 +148,37 @@ class FLFChainTests(unittest.TestCase):
         for actual, reference in zip(latent["samples"].tensors, target["samples"].tensors):
             torch.testing.assert_close(actual, reference, rtol=0, atol=0)
 
+    def test_local_clock_native_guiders_preserve_tail_seed_and_checkpoint_resume(self):
+        fixture = schedule_tests.PromptScheduleTests()
+        fixture.setUp()
+        positive, _, _ = self.chain([*self.images, self.images[0]], reanchor_junction=False)
+        positive[0][1][SCHEDULE_KEY]["endpoint_inset_frames"] = -17
+        for kind in ("regional", "interaction", "predictions", "embedding_overlap"):
+            with self.subTest(kind=kind):
+                fixture.fixture.guider = fixture.guider(positive * 2 if kind == "embedding_overlap" else positive, kind)
+                first, _, _ = fixture.fixture.run_cycles(1)
+                local_first, _, _ = fixture.fixture.run_cycles(1, model_clock="window_local")
+                fixture.assert_same(first, local_first)
+                settings = dict(model_clock="window_local", editable_tail_frames=17, editable_tail_strength=1.)
+                with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory), \
+                        patch.object(c, "offset_positions", wraps=c.offset_positions) as clock:
+                    full, state, report = fixture.fixture.run_cycles(3, save_checkpoints=True, **settings)
+                    checkpoint = c.H3LoadContinuationState().load(str(next(Path(directory).rglob("*_cycle0002.safetensors"))))[0]
+                    self.assertEqual(checkpoint["model_clock"], "window_local")
+                    resumed, _, _ = fixture.fixture.run_cycles(3, resume_state=checkpoint, **settings)
+                fixture.assert_same(full, resumed)
+                self.assertEqual({call.kwargs["start_frame"] for call in clock.call_args_list}, {17, 34})
+                self.assertTrue(all(call.kwargs["model_clock"] == "window_local" for call in clock.call_args_list))
+                self.assertEqual(state["frames"], 90)
+                self.assertEqual(state["last_seed"], fixture.fixture.noise.seed + 2)
+                self.assertEqual(state["editable_tail_frames"], 17)
+                self.assertIn("Model clock: window_local", report)
+                self.assertIn("3 [FLF anchors 106]", report)
+                torch.testing.assert_close(full["samples"].tensors[0][:, :, :c.video_latent_t(39)],
+                    first["samples"].tensors[0][:, :, :c.video_latent_t(39)], rtol=1e-5, atol=1e-5)
+                torch.testing.assert_close(full["samples"].tensors[1][..., :c.audio_tick(39)],
+                    first["samples"].tensors[1][..., :c.audio_tick(39)], rtol=1e-5, atol=1e-5)
+
     def test_editable_tail_native_guiders_keep_revisions_and_resume(self):
         fixture = schedule_tests.PromptScheduleTests()
         fixture.setUp()
