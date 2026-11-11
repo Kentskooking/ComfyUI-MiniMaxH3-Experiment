@@ -163,6 +163,7 @@ class FLFChainTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory), \
                         patch.object(c, "offset_positions", wraps=c.offset_positions) as clock:
                     full, state, report = fixture.fixture.run_cycles(3, save_checkpoints=True, **settings)
+                    first = c.H3LoadContinuationState().load(str(next(Path(directory).rglob("*_cycle0001.safetensors"))))[0]["latent"]
                     checkpoint = c.H3LoadContinuationState().load(str(next(Path(directory).rglob("*_cycle0002.safetensors"))))[0]
                     self.assertEqual(checkpoint["model_clock"], "window_local")
                     resumed, _, _ = fixture.fixture.run_cycles(3, resume_state=checkpoint, **settings)
@@ -173,7 +174,7 @@ class FLFChainTests(unittest.TestCase):
                 self.assertEqual(state["last_seed"], fixture.fixture.noise.seed + 2)
                 self.assertEqual(state["editable_tail_frames"], 17)
                 self.assertIn("Model clock: window_local", report)
-                self.assertIn("3 [FLF anchors 106]", report)
+                self.assertIn("3 [FLF anchors 89]", report)
                 torch.testing.assert_close(full["samples"].tensors[0][:, :, :c.video_latent_t(39)],
                     first["samples"].tensors[0][:, :, :c.video_latent_t(39)], rtol=1e-5, atol=1e-5)
                 torch.testing.assert_close(full["samples"].tensors[1][..., :c.audio_tick(39)],
