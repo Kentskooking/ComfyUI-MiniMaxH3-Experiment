@@ -315,6 +315,77 @@ frames (4.25 seconds). Do not trim, resize the frame batch, or retime audio
 before this node. Native-sampler and UI-state tests pass; full-model loop
 quality and the decoded playback seam still need render testing.
 
+## H3 Two-Video Latent Bridge (Beta)
+
+Generate two first/last-frame clips at 24 fps with the same canvas and native
+H3 VAEs. Connect the final joint latent, both VAEs and the decoded Create Video
+output to **H3 Save Bridge Clip**. It writes a paired MP4 and
+`.h3.safetensors` under `output/h3_bridge/source` by default.
+
+In the bridge workflow, select outgoing A and incoming B in **H3 Load Bridge
+Clip**. The adjacent sidecar is verified by MP4 hash. You can also enter a
+video path or an explicit sidecar path. When an uploaded MP4 has no adjacent
+sidecar, the loader looks for a paired sidecar with the same MP4 hash in
+`output`, including when upload renamed the file. If both files came from
+elsewhere, place the sidecar beside the MP4 under `input` or provide its path.
+You can select an old continuation checkpoint manually for its matching
+untrimmed MP4. Legacy pairing is checked by frame count and canvas.
+
+**H3 Prepare AV Bridge** defaults to 29 new frames and a 17-frame editable
+ramp on each side. **Context aware A frames** snaps between 39 and 90;
+**Context aware B frames** snaps between 0, 39 and 90. Both default to 39. A clip shorter than 90
+uses 39 frames of context. The A-tail and B-head edits snap within their
+selected contexts. Set edits to zero to lock the carried context. The timing
+report shows the effective edit lengths and context sizes. Change the added duration,
+prompt, editable ranges or LoRA. The prompt encoder uses A's last image and
+B's first image in both modes. **Bind frames** adds those images as timed
+still guides.
+
+Set **Context aware B frames = 0** to hide B's video and audio latents during
+sampling. B's first image still conditions the prompt; **Bind frames** keeps
+its timed guide at the original join. Editable B head stays adjustable, but
+those frames regenerate entirely from noise, including when `ramp` is selected.
+The sampler retains a 39- or 90-frame suffix of fresh noise and discards it
+beyond the selected editable head. Only the gap and selected source edits enter
+the full output. Use editable B head 0 for an image-only endpoint test; a larger
+head also generates past that guide and replaces B's opening without seeing
+the original motion at its return boundary.
+
+**H3 Assemble AV Bridge** joins the sampled window with the full source
+latents. Decode and save the joined AV sequence as one video.
+
+## H3 Two-Pass FLF Seam Refinement (Beta)
+
+Load A and B with **H3 Load Bridge Clip**. **H3 Bridge Endpoint Frames** extracts
+A's last image, B's first image and their canvas for native **MiniMax H3 Image
+to Video**. Generate C normally, then **H3 Save Bridge Clip** saves its video
+and sidecar before returning the new `clip` output to the refinement stage.
+The supplied workflow uses 124-frame C, Euler 20 steps, AnimateDiff 1.8 and no
+Turbo LoRA. All node titles retain their registered names.
+
+**H3 Prepare AV Seam Refinement** takes A, C and B. It retains every A/B sample
+in the baseline and uses C's interior, excluding 5 endpoint frames at each end
+to keep the native latent phase. C's separately saved clip remains complete.
+Output length is `A + C + B - 10`; C must be at least 22 frames. The report
+shows this overlap, effective edits and output duration. Audio rounding is
+absorbed in C's interior, preserving A/B audio outside the selected edits.
+
+Four edit controls cover A tail, C head, C tail and B head. They snap to their
+respective latent boundaries; C edits also fit its retained length. Ramps peak
+at the seams and fade into the protected regions. Overlapping C edits use the
+stronger mask. Context controls independently select 39/90 A/B frames. The
+whole C interior is present, including its protected middle; there is no empty
+gap. The second pass uses text conditioning without still-image guides and a
+separate **BasicScheduler** denoise control, initially 0.30 at 20 Euler steps.
+Use the second LoRA/seed controls to vary refinement without changing C.
+
+**H3 Assemble AV Bridge** exports both the prepared baseline and sampled result
+as complete A-C-B sequences. The example saves C, the baseline and the refined
+video with sidecars under `h3_bridge/source/two_pass/`. Set all four edits to
+zero for a preservation check, or disable one seam by zeroing both of its edits.
+To reuse C after a restart, replace the refinement node's `connector_c` link
+with another **H3 Load Bridge Clip** and mute the first-pass save node.
+
 ## H3 FLF Motion Continuity (Beta)
 
 Optional node between **FLF Continuation Schedule** and its guider.
@@ -326,6 +397,15 @@ groups: ..., -34, -17, 0, 17, 34, ... . Existing saved and connected/API offsets
 remain supported. Shared junction anchors follow the same shift when enabled.
 Zero retains original timing. Qwen context, duration and cycle spacing stay
 unchanged; moving the anchor does not guarantee motion through the image.
+
+For an AV bridge, connect **Prepare AV Bridge positive -> Motion Continuity ->
+Basic Guider conditioning**, with **Bind frames on**. This shifts only B's still
+guide: `-17` places it 17 frames later than B's original start. A's guide and
+both AV context regions keep their timing. Use zero for a matched baseline.
+This tests still-guide timing independently of latent-context timing. Native
+first/last-frame conditioning with two image guides is also accepted.
+Keep **Assemble AV Bridge** for output; it already removes the carried context
+overlaps. Loop Output Trim is for closed-loop checkpoints, not generated repeats.
 
 ## H3 Continuation I2V Schedule (Beta)
 

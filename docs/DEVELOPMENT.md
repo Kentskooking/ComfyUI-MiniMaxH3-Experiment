@@ -108,7 +108,9 @@ entry point. Node schemas and their nearby implementation stay together.
   keeps controls above the sections and hides the unused prompt widgets.
 - [`flf_motion.py`](../conditioning/flf_motion.py): optional signed endpoint
   inset metadata for FLF schedules; `prepare_prompt_blends` applies it to
-  absolute anchor positions. No model patch or re-encoding is needed.
+  absolute anchor positions. Direct two-guide conditioning shifts only the later
+  still guide, leaving bridge latent-context timing intact. No model patch or
+  re-encoding is needed.
 - [`video_length.py`](../timeline/video_length.py): snaps a window length to
   `5 + 17*n` and returns frames/seconds. `web/video_length.js` links the editable
   seconds display to the single saved frame input.
@@ -133,6 +135,26 @@ reuses routing biases, not model activations.
    original VAE anchors remain separate from this image-context experiment.
 
 ## Validation
+
+The two-video bridge uses `latents/bridge_clip.py` for paired MP4/safetensors
+I/O and `sampling/bridge.py` for scheduling and joining one native sampling
+window. The join preserves original samples outside both editable regions.
+The audio boundary can round by one 40 Hz tick. Allocate that tick in the
+generated middle and preserve both source clip tick counts.
+With B context zero, `b_window` still allocates a native 39/90-frame suffix,
+but `carry_suffix` is skipped: its video/audio samples are zero and masks one.
+Assembly retains only the requested B-head replacement from that suffix and
+appends the untouched remainder of B. Only B's endpoint image/guide enters
+conditioning; none of its motion latents enter sampling.
+
+`sampling/seam_refinement.py` adds endpoint extraction and preparation of a
+fully initialized A-C-B window. Removing C's first/last two latent rows makes
+its interior match the phase between A and B; assembly reuses `BridgePlan` and
+`H3AssembleBridge`. Only the seam masks differ from the prepared baseline.
+`H3SaveBridgeClip` now returns its saved clip so downstream refinement waits
+for C's MP4/sidecar and also accepts a reloaded C without a second code path.
+`tests/test_seam_refinement.py` covers phase/tick alignment, complete source
+preservation, partial native sampling, independent seams and C-mask overlap.
 
 Unimplemented ideas are recorded in [future experiments](FUTURE_EXPERIMENTS.md).
 

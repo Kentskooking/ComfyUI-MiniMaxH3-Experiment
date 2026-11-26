@@ -10,10 +10,10 @@ class H3FLFMotionContinuity(io.ComfyNode):
             node_id="H3ExperimentsFLFMotionContinuity",
             display_name="H3 FLF Motion Continuity (Beta)",
             category="MiniMax H3 Experiments/continuation",
-            description="Experimental endpoint timing for an FLF continuation schedule. Moves every destination VAE anchor inside or beyond its window, including the final destination. Image/text encodings and duration are unchanged.",
+            description="Experimental endpoint timing for FLF schedules or bound first/last-frame conditioning. Direct conditioning moves only the destination still guide; carried video/audio context keeps its timing.",
             inputs=[io.Conditioning.Input("conditioning"),
                     io.Int.Input("endpoint_inset_frames", default=0, min=-9999, max=9999,
-                        tooltip="Positive places each destination image BEFORE the window ends; negative places it beyond the window. Applies to the final destination too: -17 places it 17 frames after the output ends. Arrows and typed edits snap to whole 17-frame groups. 0 retains original timing. Connected/API offsets remain unrestricted. Shared junction anchors follow their original endpoint.")],
+                        tooltip="Negative moves destination still guides later; positive moves them earlier. -17 shifts them 17 frames later. FLF schedules also move shared junction anchors; bridge conditioning moves only B's still guide and requires Bind frames on. Latent context, duration and image/text encodings stay unchanged. Arrows snap to 17-frame groups; connected/API offsets remain unrestricted.")],
             outputs=[io.Conditioning.Output(display_name="positive")])
 
     @classmethod
@@ -21,8 +21,15 @@ class H3FLFMotionContinuity(io.ComfyNode):
         result = []
         for embedding, metadata in conditioning:
             schedule = metadata.get(SCHEDULE_KEY)
-            if not schedule or not schedule.get("frame_chain"):
-                raise ValueError("Connect H3 FLF Continuation Schedule before H3 FLF Motion Continuity.")
-            result.append([embedding, {**metadata, SCHEDULE_KEY: {
-                **schedule, "endpoint_inset_frames": endpoint_inset_frames}}])
+            if schedule and schedule.get("frame_chain"):
+                result.append([embedding, {**metadata, SCHEDULE_KEY: {
+                    **schedule, "endpoint_inset_frames": endpoint_inset_frames}}])
+            else:
+                anchors = metadata.get("minimax_keyframes", [])
+                if len(anchors) != 2 or any(anchor.get("latent") is None for anchor in anchors):
+                    raise ValueError("Connect an FLF continuation schedule or two bound H3 image guides. For AV Bridge, enable Bind frames.")
+                destination = max(range(len(anchors)), key=lambda i: anchors[i]["resolved_frame_index"])
+                shifted = [{**anchor, "resolved_frame_index": anchor["resolved_frame_index"] - endpoint_inset_frames}
+                           if i == destination else anchor for i, anchor in enumerate(anchors)]
+                result.append([embedding, {**metadata, "minimax_keyframes": shifted}])
         return io.NodeOutput(result)

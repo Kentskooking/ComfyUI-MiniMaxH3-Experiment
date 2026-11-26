@@ -6,7 +6,7 @@ globalThis.h3Extensions = [];
 const source = (await readFile(new URL("../web/frame_controls.js", import.meta.url), "utf8"))
     .replace('import { app } from "../../scripts/app.js";', 'const app = {registerExtension: e => globalThis.h3Extensions.push(e)};');
 const controlsURL = `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
-const { tailBoundaries, nearest, steppedWidget } = await import(controlsURL);
+const { tailBoundaries, headBoundaries, connectorHeadBoundaries, connectorTailBoundaries, nearest, steppedWidget } = await import(controlsURL);
 
 test("tail arrows visit every boundary in both directions; typed values use nearest", () => {
     const allowed = [0, 4, 5, 9, 13, 17, 21, 22, 26, 30, 34, 38, 39];
@@ -44,6 +44,99 @@ test("motion controls step through signed 17-frame groups", async () => {
     for(const [input,expected] of [[-9,-17],[-8,0],[26,34],[9999,9996],[-9999,-9996]]) {
         widget.setValue(input); assert.equal(widget.value,expected);
     }
+});
+
+test("bridge context controls snap independently and cap editable frames", async () => {
+    assert.deepEqual(headBoundaries(39), [0, 1, 5, 9, 13, 17, 18, 22, 26, 30, 34, 35, 39]);
+    const widget = (name, value, min) => ({name, value, options: {min, max: 90}, onClick(){},
+        setValue(value){ this.value = value; this.callback(value); }});
+    const node = {widgets: [widget("editable_tail", 17, 0), widget("editable_head", 17, 0),
+                            widget("context_a_frames", 39, 39), widget("context_b_frames", 39, 0)],
+        pos: [0, 0], size: [300, 100], setDirtyCanvas(){}};
+    function Bridge(){}
+    await globalThis.h3Extensions[0].beforeRegisterNodeDef(Bridge, {name: "H3ExperimentsPrepareBridge"});
+    Bridge.prototype.onNodeCreated.call(node);
+    const [tail, head, contextA, contextB] = node.widgets;
+    tail.incrementValue({});
+    head.incrementValue({});
+    assert.deepEqual([tail.value, head.value], [21, 18]);
+    contextA.decrementValue({});
+    assert.equal(contextA.value, 39);
+    contextA.onClick({e: {canvasX: 290}});
+    assert.deepEqual([contextA.value, contextB.value], [90, 39]);
+    head.setValue(70);
+    assert.equal(head.value, 39);
+    assert.equal(contextB.value, 39);
+    contextB.setValue(68);
+    assert.equal(contextB.value, 90);
+    for (const [control, allowed] of [[tail, tailBoundaries(90)], [head, headBoundaries(90)]]) {
+        control.setValue(39);
+        for (const next of allowed.filter(value => value > 39)) {
+            control.onClick({e: {canvasX: 290}});
+            assert.equal(control.value, next);
+        }
+        control.incrementValue({});
+        assert.equal(control.value, 90);
+        for (const prev of allowed.slice(0, -1).reverse()) {
+            control.decrementValue({});
+            assert.equal(control.value, prev);
+        }
+    }
+    tail.value = 61;
+    head.value = 79;
+    contextA.value = 82;
+    node.onConfigure();
+    assert.deepEqual([tail.value, head.value, contextA.value, contextB.value], [60, 77, 90, 90]);
+    contextB.decrementValue({});
+    assert.deepEqual([tail.value, head.value, contextA.value, contextB.value], [60, 39, 90, 39]);
+    contextB.decrementValue({});
+    assert.deepEqual([tail.value, head.value, contextA.value, contextB.value], [60, 39, 90, 0]);
+    head.incrementValue({});
+    assert.equal(head.value, 43);
+    head.setValue(90);
+    contextB.decrementValue({});
+    assert.deepEqual([head.value, contextB.value], [90, 0]);
+    head.value = 61;
+    node.onConfigure();
+    assert.deepEqual([head.value, contextB.value], [60, 0]);
+    contextB.incrementValue({});
+    assert.deepEqual([head.value, contextB.value], [39, 39]);
+    contextB.incrementValue({});
+    assert.equal(contextB.value, 90);
+    contextB.setValue(12);
+    assert.equal(contextB.value, 0);
+    head.setValue(77);
+    node.inputs = [{name: "context_b_frames", link: 5}];
+    contextB.value = 39;
+    node.onConfigure();
+    assert.equal(head.value, 77);
+});
+
+test("seam refinement snaps source and connector phases independently", async () => {
+    assert.deepEqual(connectorHeadBoundaries(34), [0,4,8,12,13,17,21,25,29,30,34]);
+    assert.deepEqual(connectorTailBoundaries(34), [0,4,8,12,16,17,21,25,29,33,34]);
+    const widget = (name, value, min=0) => ({name, value, options:{min,max:90},onClick(){},
+        setValue(value){this.value=value;this.callback(value);}});
+    const node = {widgets:[widget('editable_a_tail',17),widget('editable_c_head',17),
+        widget('editable_c_tail',17),widget('editable_b_head',17),
+        widget('context_a_frames',39,39),widget('context_b_frames',39,39)],
+        pos:[0,0],size:[300,100],setDirtyCanvas(){}};
+    function Refine(){}
+    await globalThis.h3Extensions[0].beforeRegisterNodeDef(Refine,{name:'H3ExperimentsPrepareAVSeamRefinement'});
+    Refine.prototype.onNodeCreated.call(node);
+    const [a,ch,ct,b,ac,bc]=node.widgets;
+    bc.decrementValue({});assert.equal(bc.value,39);
+    ch.setValue(90);ct.setValue(90);
+    assert.deepEqual([ch.value,ct.value],[89,89]);
+    ac.incrementValue({});a.setValue(90);b.setValue(90);
+    assert.deepEqual([a.value,b.value,ac.value,bc.value],[90,39,90,39]);
+    for(const [control,allowed] of [[ch,connectorHeadBoundaries(90)],[ct,connectorTailBoundaries(90)]]) {
+        control.setValue(0);
+        for(const value of allowed.slice(1)){control.onClick({e:{canvasX:290}});assert.equal(control.value,value);}
+        for(const value of allowed.slice(0,-1).reverse()){control.decrementValue({});assert.equal(control.value,value);}
+    }
+    ch.value=14;ct.value=14;node.onConfigure();
+    assert.deepEqual([ch.value,ct.value],[13,12]);
 });
 
 test("sampler loads old values without shifting the profile or retaining retired inputs", async () => {

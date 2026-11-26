@@ -1,4 +1,7 @@
 from .latents.latent_composite import H3LatentCompositeMasked
+from .latents.bridge_clip import H3LoadBridgeClip, H3SaveBridgeClip
+from .sampling.bridge import H3AssembleBridge, H3PrepareBridge
+from .sampling.seam_refinement import H3BridgeEndpointFrames, H3PrepareAVSeamRefinement
 from .sampling.masked_guider import H3MaskedConditioningGuider
 from .sampling.regional_attention import H3RegionalAttentionGuider
 from .sampling.regional_interaction import H3RegionalInteractionGuider
@@ -21,6 +24,12 @@ from .timeline.loop_output import H3LoopOutputTrim
 WEB_DIRECTORY = "./web"
 
 NODE_CLASS_MAPPINGS = {
+    "H3ExperimentsSaveBridgeClip": H3SaveBridgeClip,
+    "H3ExperimentsLoadBridgeClip": H3LoadBridgeClip,
+    "H3ExperimentsPrepareBridge": H3PrepareBridge,
+    "H3ExperimentsAssembleBridge": H3AssembleBridge,
+    "H3ExperimentsBridgeEndpointFrames": H3BridgeEndpointFrames,
+    "H3ExperimentsPrepareAVSeamRefinement": H3PrepareAVSeamRefinement,
     "H3ExperimentsReplayCapture": H3ReplayCapture,
     "H3ExperimentsReplayProbe": H3ReplayProbe,
     "H3ExperimentsModalityLoRA": H3ModalityLoRA,
@@ -44,6 +53,12 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsLoopOutputTrim": H3LoopOutputTrim,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "H3ExperimentsSaveBridgeClip": "H3 Save Bridge Clip (Beta)",
+    "H3ExperimentsLoadBridgeClip": "H3 Load Bridge Clip (Beta)",
+    "H3ExperimentsPrepareBridge": "H3 Prepare AV Bridge (Beta)",
+    "H3ExperimentsAssembleBridge": "H3 Assemble AV Bridge (Beta)",
+    "H3ExperimentsBridgeEndpointFrames": "H3 Bridge Endpoint Frames (Beta)",
+    "H3ExperimentsPrepareAVSeamRefinement": "H3 Prepare AV Seam Refinement (Beta)",
     "H3ExperimentsReplayCapture": "H3 Replay Capture (Beta)",
     "H3ExperimentsReplayProbe": "H3 Replay Probe (Beta)",
     "H3ExperimentsModalityLoRA": "H3 Modality LoRA (Beta)",

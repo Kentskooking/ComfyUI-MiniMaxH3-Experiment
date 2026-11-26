@@ -220,11 +220,13 @@ def fit_editable_head(requested, context):
 
 
 def carry_prefix(template, history, start_frame, window, context, editable_tail_frames=0,
-                 editable_tail_strength=1., editable_tail_profile="flat"):
+                 editable_tail_strength=1., editable_tail_profile="flat", *, audio_window_ticks=None):
     video, audio = av_streams(template)
     previous_video, previous_audio = av_streams(history)
     video = torch.zeros_like(video)
-    audio = audio.new_zeros((*audio.shape[:-1], audio_tick(start_frame + window) - audio_tick(start_frame)))
+    if audio_window_ticks is None:
+        audio_window_ticks = audio_tick(start_frame + window) - audio_tick(start_frame)
+    audio = audio.new_zeros((*audio.shape[:-1], audio_window_ticks))
     video_steps, audio_steps = video_latent_t(context), audio_tick(context)
     video[:, :, :video_steps] = previous_video[:, :, -video_steps:].to(video)
     audio[..., :audio_steps] = previous_audio[..., -audio_steps:].to(audio)
@@ -274,13 +276,9 @@ def append_future(history, result, context, editable_tail_frames=0):
     return {"samples": combined}, video_error, audio_error
 
 
-def loop_target(template, history, start, window, context, tail_frames, strength, profile):
-    video, audio = av_streams(template)
-    template = {"samples": comfy.nested_tensor.NestedTensor((
-        video.new_zeros((*video.shape[:2], video_latent_t(window), *video.shape[3:])), audio))}
-    target = carry_prefix(template, history, start, window, context, tail_frames, strength, profile)
+def carry_suffix(target, future, context, editable_head_frames, strength, profile, audio_origin_frame):
     video, audio = av_streams(target)
-    opening_video, opening_audio = av_streams(history)
+    opening_video, opening_audio = av_streams(future)
     vt, at = video_latent_t(context), audio_tick(context)
     video[:, :, -vt:] = opening_video[:, :, :vt].to(video)
     audio[..., -at:] = opening_audio[..., :at].to(audio)
@@ -288,10 +286,9 @@ def loop_target(template, history, start, window, context, tail_frames, strength
     opening_vm, opening_am = video_mask[:, :, -vt:], audio_mask[..., -at:]
     opening_vm.zero_()
     opening_am.zero_()
-    head_frames, head_steps = fit_editable_head(tail_frames, context) if strength else (0, 0)
+    head_frames, head_steps = fit_editable_head(editable_head_frames, context) if strength else (0, 0)
     if head_steps:
-        opening_start = start + window - context
-        head_audio = audio_tick(opening_start + head_frames) - audio_tick(opening_start)
+        head_audio = audio_tick(audio_origin_frame + head_frames) - audio_tick(audio_origin_frame)
         opening_vm[:, :, :head_steps] = strength
         opening_am[..., :head_audio] = strength
         if profile == "ramp":
@@ -303,6 +300,14 @@ def loop_target(template, history, start, window, context, tail_frames, strength
                 cursor += span
             for tick in range(head_audio):
                 opening_am[..., tick] *= math.ceil((head_audio - tick - .5) / head_audio * 4) / 4
+
+
+def loop_target(template, history, start, window, context, tail_frames, strength, profile):
+    video, audio = av_streams(template)
+    template = {"samples": comfy.nested_tensor.NestedTensor((
+        video.new_zeros((*video.shape[:2], video_latent_t(window), *video.shape[3:])), audio))}
+    target = carry_prefix(template, history, start, window, context, tail_frames, strength, profile)
+    carry_suffix(target, history, context, tail_frames, strength, profile, start + window - context)
     return target
 
 

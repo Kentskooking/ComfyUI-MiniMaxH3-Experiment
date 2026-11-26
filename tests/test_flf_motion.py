@@ -14,6 +14,26 @@ from h3_guider_test.sampling import continuation as c
 
 
 class FLFMotionTests(unittest.TestCase):
+    def test_direct_conditioning_moves_only_destination_and_keeps_inputs(self):
+        embedding = torch.zeros(1, 8, 32)
+        first = {"resolved_frame_index": 89, "latent": torch.zeros(1, 24, 1, 4, 6)}
+        last = {"resolved_frame_index": 119, "latent": torch.ones(1, 24, 1, 4, 6)}
+        for anchors in ([first, last], [last, first]):
+            positive = [[embedding, {"minimax_keyframes": anchors, "other": "preserved"}]]
+            for inset in (-17, 0, 17):
+                changed = H3FLFMotionContinuity.execute(positive, inset).result[0]
+                self.assertIs(changed[0][0], embedding)
+                self.assertEqual(changed[0][1]["other"], "preserved")
+                for before, after in zip(anchors, changed[0][1]["minimax_keyframes"]):
+                    self.assertIs(after["latent"], before["latent"])
+                    self.assertEqual(after["resolved_frame_index"], 119 - inset if before is last else 89)
+                self.assertEqual([first["resolved_frame_index"], last["resolved_frame_index"]], [89, 119])
+
+    def test_direct_conditioning_requires_bound_endpoints(self):
+        for anchors in ([], [{"resolved_frame_index": 0, "latent": torch.zeros(1)}]):
+            with self.assertRaisesRegex(ValueError, "enable Bind frames"):
+                H3FLFMotionContinuity.execute([[torch.zeros(1), {"minimax_keyframes": anchors}]], -17)
+
     def test_inset_moves_pair_consistently_without_changing_embeddings(self):
         chain = chain_tests.FLFChainTests()
         chain.setUp()
