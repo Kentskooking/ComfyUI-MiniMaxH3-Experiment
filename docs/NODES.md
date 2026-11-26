@@ -2,6 +2,84 @@
 
 [Installation and examples](../README.md)
 
+## H3 Replay Capture / Replay Probe (Beta)
+
+Two V3 lab nodes save deterministic Euler denoising states and replay one
+prediction or a complete suffix with exact per-module LoRA controls. Capture
+restores plain Basic/CFG conditioning, including first-frame I2V, from a safe
+safetensors bundle. Probe verifies the baseline before running an intervention.
+Optional managed observers record per-module contribution maps and mask scores.
+Connect the model before the target LoRA; these nodes load it themselves.
+
+See [the replay guide](../../../docs/h3-replay-tool.md) for wiring, CLI examples,
+measurement limits and validation. Gradient attribution is not included.
+
+## H3 Selective LoRA (Beta)
+
+Replace only the target LoRA loader while keeping any upstream speed LoRA
+untouched: **Load Diffusion Model -> Speed LoRA -> H3 Selective LoRA ->
+downstream patches/guider**.
+
+- **Inputs:** `model`, `lora_name` (relative filename inside ComfyUI's `loras`
+  directory; arbitrary or traversal paths are rejected), `strength` (global
+  multiplier), and `recipe_json` (JSON object with required integer `version: 1`,
+  optional `default_multiplier` defaulting to `1.0`, and optional `overrides`
+  mapping exact canonical module keys to finite numbers).
+- **Outputs:** modified `MODEL` (slot 0, drop-in replacement for a model-only
+  LoRA loader) and `audit` (compact JSON string listing counts, ranks, alpha
+  presence, every loaded module with effective strength, omitted zero modules,
+  and any model modules absent from the LoRA).
+- **Exact canonical keys (208 targets):** all 50 main blocks
+  (`diffusion_model.blocks.0` through `49`) and 2 separate token-refiner blocks
+  (`diffusion_model.token_refiner.blocks.0` and `1`), each with
+  `attn.qkv_proj`, `attn.out_proj`, `mlp.fc1`, and `mlp.fc2`. No substring
+  matching; an override replaces `default_multiplier` for that exact key only.
+- **Scaling and zero semantics:** `effective = strength * multiplier`. `1`
+  matches the native ComfyUI LoRA loader; `0` omits only that LoRA contribution
+  while keeping the base block and upstream speed LoRA intact. Native
+  alpha-absent scaling (`1.0`, not `1/rank`) and explicit `alpha/rank` scaling
+  are both preserved.
+- **Strict validation:** rejects malformed JSON, unknown top-level recipe fields,
+  unknown/unmapped override keys, partially matched LoRAs, and unsupported
+  adapter formats (DoRA, LoHa/LoKr, diff/set, conv/mid, reshape). No persistent
+  tensor caches are kept across executions.
+- **Offline static export and composition:** use
+  `sampling/selective_lora_export.py` (`export`, `compose`, `inspect` CLI
+  subcommands or importable Python functions) to bake a static recipe into a new
+  ordinary `.safetensors` LoRA loadable with ComfyUI's standard LoRA loader, or
+  to additively compose compatible H3 LoRAs by horizontally concatenating scaled
+  `B` and vertically stacking `A` with consistent alpha-absent normalization.
+  Source checkpoints are never modified.
+
+Validated with CPU tiny-model equivalence, isolation, export/reload, composition,
+and checkpoint-header tests. Restart ComfyUI after active jobs finish and refresh
+the browser to register the node.
+
+## H3 Modality LoRA (Beta)
+
+Replace the speed-LoRA loader: **Load Diffusion Model -> H3 Modality LoRA ->
+ModelSamplingMiniMaxH3 -> existing patches/guider**. Select FL2V as `video_lora`
+and DMAD as `audio_lora`, both strengths 1.
+
+- `audio_mix=1` replaces the video adapter contribution on generated/reference/
+  guide audio tokens with the audio adapter. `0` is the ordinary video LoRA.
+  Text refinement, text, image anchors and video rows use the video adapter.
+- One shared H3 evaluation; extra low-rank calculations run only on audio rows.
+  Both adapters' shared attention still affects the complete scene. Quantized
+  weight merging means the audio substitution is approximate.
+- Extra adapter weights use native loading/offloading (about 3.5 GiB for this pair).
+  Continuation retains native preparation for these additional weights.
+- The node does not change sampler, steps or shifts. The supplied experiment
+  uses Euler / 4 steps, video shift 6 and audio shift 2. This hybrid does not
+  reproduce DMAD's native LCM sampling trajectory; audio improvement is unproven.
+- Requires current ComfyUI native bypass adapters and MiniMax H3. Supports the
+  regional guiders and continuation. Patches that split linear-layer token rows
+  are incompatible and report an error. A second modality node on the same path
+  is rejected to avoid double application.
+
+Validated with tensor routing and tiny native continuation tests. Full-size
+audio/visual quality needs a render. Restart ComfyUI and refresh to register it.
+
 ## H3 Regional Attention Guider (Beta)
 
 Use **MiniMax H3 Image to Video** branches, each with **Conditioning Set
@@ -106,11 +184,11 @@ Old nodes are unchanged.
   Context 39 offers 0, 4, 5, 9, 13, 17, 21, 22, 26, 30, 34, 38, 39. Larger
   contexts extend the same pattern. Connected/API values retain upward rounding,
   capped at the context length. Try 17 with context 39: the
-  earlier 22 carried frames remain locked. `editable_tail_strength` controls
-  the video and audio denoise mask (0 preserves, 1 fully regenerates; default .5).
+  earlier 22 carried frames remain locked. Video/audio peak edit strength is
+  fixed at 1. Set editable frames to 0 to protect the entire overlap.
   Cycle 1 and total duration stay unchanged. The report shows the effective length.
-  `editable_tail_profile=flat` retains uniform strength. Optional `ramp` rises
-  through four strength levels across the editable tail, keeping more of its
+  `editable_tail_profile=flat` uses strength 1 throughout. Optional `ramp` rises
+  through .25, .5, .75 and 1 across the editable tail, keeping more of its
   earlier motion context. Both video and audio use the selected profile.
   With an FLF chain, disable `reanchor_junction` to avoid re-pinning the editable
   junction to the same image. Revised endpoints may match that image less closely.
@@ -119,12 +197,11 @@ Old nodes are unchanged.
   remain connected; optional branch prompt schedules change text at cycle boundaries.
   Generated positions advance while original image anchors stay put, except
   for the explicit FLF continuation schedule below.
-- **model_clock:** `global` preserves the original behavior. Experimental
-  `window_local` subtracts each window's start from all timed attention positions
+- The model clock is fixed to **window_local**. It subtracts each window's start from all timed attention positions
   together, keeping text/Qwen context local. Endpoint inset, video/audio phase,
   carried tensors and editable tails stay aligned; masks and stitching remain
-  on the global timeline. Compare both modes with the same seed and inputs.
-  Report frame numbers remain global in both modes.
+  on the global timeline. Older workflows adopt these fixed strength/clock
+  settings while retaining their editable-tail length and ramp/flat choice.
 - Masks follow the full timeline: `loop` repeats, `hold` keeps the last frame.
   Short sequences first hold to fill the initial window, matching existing routing.
 - Seed is the supplied noise seed plus the zero-based cycle index. The sampler
@@ -210,11 +287,11 @@ The closing cycle uses the generated AV tail as past context and a copy of
 the opening AV context as its future suffix. Both are present during denoising;
 the closing pair still supplies Qwen image/text context, but no still-image
 VAE anchors. Endpoint inset continues to apply to the earlier transitions.
-The existing editable-tail frames, strength and profile also control the
+The existing editable-tail frames and profile also control the
 entrance to that opening copy. `ramp` decreases toward the protected end;
 `flat` uses uniform strength. With 22 editable frames and context 39, the first
-22 opening frames can change and the last 17 stay protected. Zero frames or
-strength locks the whole opening. Leading latent boundaries differ from tail
+22 opening frames can change and the last 17 stay protected. Peak strength is
+fixed at 1; zero editable frames locks the whole opening. Leading latent boundaries differ from tail
 boundaries: the entrance rounds up when needed (21 becomes 22; 17 and 22 stay
 exact). The report shows its effective length. Editing the entire context leaves
 no protected loop seam. Seam quality still needs a render test.

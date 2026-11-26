@@ -151,9 +151,9 @@ class FLFLoopTests(unittest.TestCase):
                                     torch.testing.assert_close(actual, original, rtol=0, atol=0)
                                 self.assertTrue(all((tensor == 0).all() for tensor in template["samples"].tensors))
 
-    def test_native_closure_and_resume_on_both_guiders_and_clocks(self):
-        for kind, clock, tail, profile in (("interaction", "window_local", 22, "ramp"), ("predictions", "global", 17, "flat")):
-            with self.subTest(kind=kind, clock=clock):
+    def test_native_closure_and_resume_on_both_guiders_and_profiles(self):
+        for kind, tail, profile in (("interaction", 22, "ramp"), ("predictions", 17, "flat")):
+            with self.subTest(kind=kind, profile=profile):
                 positive, _, _ = self.schedule()
                 fixture = prompt_tests.PromptScheduleTests()
                 fixture.setUp()
@@ -166,8 +166,7 @@ class FLFLoopTests(unittest.TestCase):
 
                 fixture.fixture.guider.model_patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "test_loop", observe)
                 with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory):
-                    settings = dict(save_checkpoints=True, model_clock=clock, editable_tail_frames=tail,
-                                    editable_tail_strength=1., editable_tail_profile=profile)
+                    settings = dict(save_checkpoints=True, editable_tail_frames=tail, editable_tail_profile=profile)
                     full, state, report = fixture.fixture.run_cycles(3, **settings)
                     self.assertIn((c.video_latent_t(107), 0), observed)
                     opening = c.H3LoadContinuationState().load(str(next(Path(directory).rglob("*_cycle0002.safetensors"))))[0]

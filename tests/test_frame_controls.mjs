@@ -46,6 +46,55 @@ test("motion controls step through signed 17-frame groups", async () => {
     }
 });
 
+test("sampler loads old values without shifting the profile or retaining retired inputs", async () => {
+    const names = ["cycles", "context_frames", "mask_playback", "save_checkpoints", "checkpoint_prefix",
+        "editable_tail_frames", "editable_tail_profile"];
+    class Sampler {
+        constructor() {
+            this.widgets = names.map((name, i) => ({name, value: [2, 39, "loop", true, "default", 0, "flat"][i]}));
+            this.inputs = [];
+            this.removed = [];
+        }
+        configure(info) {
+            this.inputs = structuredClone(info.inputs ?? []);
+            info.widgets_values.forEach((value, index) => this.widgets[index].value = value);
+        }
+        removeInput(index) { this.removed.push(this.inputs[index].name); this.inputs.splice(index, 1); }
+    }
+    await globalThis.h3Extensions[0].beforeRegisterNodeDef(Sampler, {name: "H3ExperimentsContinuationSampler"});
+    const base = [5, 39, "hold", false, "my_saved_prefix", 22];
+    for (const profile of ["flat", "ramp"]) {
+        for (const strength of [0, .5, 1]) {
+            for (const clock of ["global", "window_local"]) {
+                const node = new Sampler();
+                const saved = {widgets_values: [...base, strength, profile, clock]};
+                const original = structuredClone(saved);
+                node.configure(saved);
+                assert.deepEqual(node.widgets.map(w => w.value), [...base, profile]);
+                assert.deepEqual(saved, original);
+                const reloaded = new Sampler();
+                reloaded.configure({widgets_values: node.widgets.map(w => w.value)});
+                assert.deepEqual(reloaded.widgets, node.widgets);
+            }
+        }
+    }
+    for (const values of [[...base, .5], [...base, 1, "ramp"], base.slice(0, 5)]) {
+        const node = new Sampler();
+        node.configure({widgets_values: values});
+        assert.equal(node.widgets[5].value, values[5] ?? 0);
+        assert.equal(node.widgets[6].value, values[7] ?? "flat");
+    }
+    const linked = new Sampler();
+    linked.configure({widgets_values: [...base, null, "ramp", null], inputs: [
+        {name: "guider", link: 20}, {name: "editable_tail_strength", link: 21},
+        {name: "editable_tail_profile", link: 22}, {name: "model_clock", link: 23},
+        {name: "cycles", link: 24},
+    ]});
+    assert.deepEqual(linked.inputs, [{name: "guider", link: 20}, {name: "editable_tail_profile", link: 22}, {name: "cycles", link: 24}]);
+    assert.deepEqual(linked.removed, ["model_clock", "editable_tail_strength"]);
+    assert.equal(linked.widgets[6].value, "ramp");
+});
+
 test("video length fields stay synchronized after edits, arrows, and reload", async () => {
     const source = (await readFile(new URL("../web/video_length.js", import.meta.url), "utf8"))
         .replace('import { app } from "../../scripts/app.js";', 'const app = {registerExtension: e => globalThis.h3Extensions.push(e)};')

@@ -3,6 +3,9 @@ from .sampling.masked_guider import H3MaskedConditioningGuider
 from .sampling.regional_attention import H3RegionalAttentionGuider
 from .sampling.regional_interaction import H3RegionalInteractionGuider
 from .sampling.continuation import H3ContinuationSampler, H3LoadContinuationState
+from .sampling.modality_lora import H3ModalityLoRA
+from .sampling.selective_lora import H3SelectiveLoRA
+from .sampling.replay import H3ReplayCapture, H3ReplayProbe
 from .masks.mask_profile import H3MaskProfile
 from .masks.mask_profile_preview import H3MaskProfilePreview
 from .conditioning.reference_blend import H3OmniReferenceBlend
@@ -18,6 +21,10 @@ from .timeline.loop_output import H3LoopOutputTrim
 WEB_DIRECTORY = "./web"
 
 NODE_CLASS_MAPPINGS = {
+    "H3ExperimentsReplayCapture": H3ReplayCapture,
+    "H3ExperimentsReplayProbe": H3ReplayProbe,
+    "H3ExperimentsModalityLoRA": H3ModalityLoRA,
+    "H3ExperimentsSelectiveLoRA": H3SelectiveLoRA,
     "H3ExperimentsLatentCompositeMasked": H3LatentCompositeMasked,
     "H3ExperimentsMaskedConditioningGuider": H3MaskedConditioningGuider,
     "H3ExperimentsRegionalAttentionGuider": H3RegionalAttentionGuider,
@@ -37,6 +44,10 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsLoopOutputTrim": H3LoopOutputTrim,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "H3ExperimentsReplayCapture": "H3 Replay Capture (Beta)",
+    "H3ExperimentsReplayProbe": "H3 Replay Probe (Beta)",
+    "H3ExperimentsModalityLoRA": "H3 Modality LoRA (Beta)",
+    "H3ExperimentsSelectiveLoRA": "H3 Selective LoRA (Beta)",
     "H3ExperimentsLatentCompositeMasked": "H3 Latent Composite Masked",
     "H3ExperimentsMaskedConditioningGuider": "H3 Masked Conditioning Guider",
     "H3ExperimentsRegionalAttentionGuider": "H3 Regional Attention Guider (Beta)",

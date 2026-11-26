@@ -28,7 +28,7 @@ class FLFMotionTests(unittest.TestCase):
                              [[0, 89-inset], [89-inset, 140-inset]])
         self.assertNotIn('endpoint_inset_frames', positive[0][1][SCHEDULE_KEY])
 
-    def test_inset_applies_to_every_destination_with_both_clocks(self):
+    def test_inset_applies_to_every_destination_with_local_clock(self):
         chain = chain_tests.FLFChainTests()
         chain.setUp()
         for reanchor in (False, True):
@@ -51,12 +51,9 @@ class FLFMotionTests(unittest.TestCase):
                         layout = c.PackedLayout(8, c.video_latent_t(window), 4, 6, c.audio_tick(window), keyframes=anchors)
                         def positions(*args, **kwargs):
                             return kwargs['minimax_payload']['layout'].position_ids
-                        for clock in ('global', 'window_local'):
-                            shifted = c.offset_positions(positions, None, None, None, {}, {'layout': layout},
-                                start_frame=start, model_clock=clock)
-                            row = [a for a, _, kind in layout.segments if kind == 'cond'][-1]
-                            frame = (window - 1 if clock == 'window_local' else last) - inset
-                            self.assertAlmostEqual(shifted[row, 0].item(), 8 + frame * c.FRAME_RESCALE)
+                        shifted = c.offset_positions(positions, None, None, None, {}, {'layout': layout}, start_frame=start)
+                        row = [a for a, _, kind in layout.segments if kind == 'cond'][-1]
+                        self.assertAlmostEqual(shifted[row, 0].item(), 8 + (window - 1 - inset) * c.FRAME_RESCALE)
 
     def test_zero_inset_native_sampling_matches_original(self):
         chain = chain_tests.FLFChainTests()
@@ -80,7 +77,7 @@ class FLFMotionTests(unittest.TestCase):
         fixture.setUp()
         fixture.fixture.guider = fixture.guider(changed, 'interaction')
         first, _, _ = fixture.fixture.run_cycles(1)
-        settings = dict(editable_tail_frames=26, editable_tail_strength=1., editable_tail_profile='ramp')
+        settings = dict(editable_tail_frames=26, editable_tail_profile='ramp')
         with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, 'get_output_directory', return_value=directory):
             full, state, report = fixture.fixture.run_cycles(3, save_checkpoints=True, **settings)
             checkpoint = c.H3LoadContinuationState().load(str(next(Path(directory).rglob('*_cycle0002.safetensors'))))[0]

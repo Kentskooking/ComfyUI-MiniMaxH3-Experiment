@@ -157,9 +157,7 @@ class FLFChainTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 fixture.fixture.guider = fixture.guider(positive * 2 if kind == "embedding_overlap" else positive, kind)
                 first, _, _ = fixture.fixture.run_cycles(1)
-                local_first, _, _ = fixture.fixture.run_cycles(1, model_clock="window_local")
-                fixture.assert_same(first, local_first)
-                settings = dict(model_clock="window_local", editable_tail_frames=17, editable_tail_strength=1.)
+                settings = dict(editable_tail_frames=17)
                 with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory), \
                         patch.object(c, "offset_positions", wraps=c.offset_positions) as clock:
                     full, state, report = fixture.fixture.run_cycles(3, save_checkpoints=True, **settings)
@@ -168,7 +166,6 @@ class FLFChainTests(unittest.TestCase):
                     resumed, _, _ = fixture.fixture.run_cycles(3, resume_state=checkpoint, **settings)
                 fixture.assert_same(full, resumed)
                 self.assertEqual({call.kwargs["start_frame"] for call in clock.call_args_list}, {17, 34})
-                self.assertTrue(all(call.kwargs["model_clock"] == "window_local" for call in clock.call_args_list))
                 self.assertEqual(state["frames"], 90)
                 self.assertEqual(state["last_seed"], fixture.fixture.noise.seed + 2)
                 self.assertEqual(state["editable_tail_frames"], 17)
@@ -191,15 +188,13 @@ class FLFChainTests(unittest.TestCase):
                 enabled, _, _ = fixture.fixture.run_cycles(1, editable_tail_frames=17)
                 fixture.assert_same(first, enabled)
                 with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory):
-                    full, state, report = fixture.fixture.run_cycles(3, editable_tail_frames=17,
-                        editable_tail_strength=.5, save_checkpoints=True)
+                    full, state, report = fixture.fixture.run_cycles(3, editable_tail_frames=17, save_checkpoints=True)
                     saved = next(Path(directory).rglob("*_cycle0002.safetensors"))
                     checkpoint = c.H3LoadContinuationState().load(str(saved))[0]
-                    resumed, _, _ = fixture.fixture.run_cycles(3, editable_tail_frames=17,
-                        editable_tail_strength=.5, resume_state=checkpoint)
+                    resumed, _, _ = fixture.fixture.run_cycles(3, editable_tail_frames=17, resume_state=checkpoint)
                 fixture.assert_same(full, resumed)
                 self.assertEqual(checkpoint["editable_tail_frames"], 17)
-                self.assertEqual(checkpoint["editable_tail_strength"], .5)
+                self.assertEqual(checkpoint["editable_tail_strength"], 1.)
                 for before, after in zip(first["samples"].tensors, full["samples"].tensors):
                     if before.ndim == 5:
                         kept = before.shape[2] - 5

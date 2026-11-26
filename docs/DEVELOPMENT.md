@@ -18,6 +18,48 @@ entry point. Node schemas and their nearby implementation stay together.
 
 ## Sampling experiments
 
+- `sampling/replay.py`: V3 native-Euler capture and fixed-state prediction/suffix
+  replay, with a baseline numerical gate before interventions.
+- `sampling/replay_bundle.py`: output-contained, checksummed safetensors trees
+  for AV latents, original conditioning and sampler state. No pickle or model
+  object deserialization.
+- `sampling/replay_observer.py`: sampling-owned reductions from isolated LoRA
+  factors using native bypass injections and managed factor weights. Packed
+  video maps and optional target/preservation masks; no persistent activations.
+  This implements the contribution-observation part of Phase 2; gradient-based
+  attribution remains deferred. See the root `docs/h3-replay-tool.md` guide.
+
+- [`modality_lora.py`](../sampling/modality_lora.py): native video LoRA plus an
+  audio-row correction (`audio_mix * (audio LoRA - video LoRA)`). Uses native
+  bypass injections, managed low-rank Linear weights, and a per-forward layout
+  context. No second transformer pass. Refiner/text/image rows retain the video
+  adapter. Fused MLP calls honor the native bypass flag. Additional weights use
+  the normal ModelPatcher load/offload path, including during continuation.
+- [`selective_lora.py`](../sampling/selective_lora.py): V3 node
+  `H3ExperimentsSelectiveLoRA` applying exact per-module multipliers from a JSON
+  recipe across all 50 main blocks and 2 separate token-refiner blocks (208
+  adapted linears). Validates `lora_name` containment via `folder_paths`, loads
+  through native `comfy.lora_convert`/`comfy.lora`, rejects partially matched
+  LoRAs, unknown override keys, and unsupported adapter formats, clones the
+  incoming `ModelPatcher`, and calls `add_patches()` grouped by nonzero effective
+  strength (preserving incoming patches and native alpha-absent scaling without
+  persistent tensor stores). Emits a compact JSON audit string.
+- [`selective_lora_export.py`](../sampling/selective_lora_export.py): offline
+  static export (`export_selective_lora`), exact additive rank-growing
+  composition (`compose_loras`), header-only inspection (`inspect_lora_modules`),
+  and CLI (`export`, `compose`, `inspect`). Scales only `lora_B`, preserves the
+  native alpha convention on single export, normalizes composed outputs to the
+  alpha-absent convention (`B_comp = cat(s_k * c_k * B_k, dim=1)`,
+  `A_comp = cat(A_k, dim=0)`), omits zero-selected modules, and writes atomically
+  without modifying source checkpoints.
+- *Further observer work*: activation instrumentation is separate from
+  the static selective-LoRA pass. Additional main-block residual summaries
+  can install through `ModelPatcher` `patches_replace["dit"][("double_block", i)]`
+  (composing with existing replacements and delegating `original_block`), while
+  the replay observer's isolated per-linear `B(A(x))` diagnostics reuse native
+  `BypassInjectionManager` and `WrappersMP.DIFFUSION_MODEL` packed-layout routing
+  as in `modality_lora.py` (`comfy.ops.linear_input_act` honors
+  `comfy_force_forward`), with summaries scoped strictly to one sampling call.
 - [`masked_guider.py`](../sampling/masked_guider.py): original prediction blend
   and embedding-overlap branches; averages use `conditioning/overlap_conditioning.py`.
 - [`regional_attention.py`](../sampling/regional_attention.py): one joint
@@ -26,16 +68,19 @@ entry point. Node schemas and their nearby implementation stay together.
   interaction slider to regional routing.
 - [`continuation.py`](../sampling/continuation.py): advances mask windows and
   timeline positions, protects the previous AV prefix, samples the new suffix,
-  and optionally saves/restores latent checkpoints. Optional `window_local`
+  and optionally saves/restores latent checkpoints. The fixed `window_local`
   clock rebases every non-text attention segment by the same temporal offset,
   preserving relative AV/anchor positions and absolute audio-tick rounding.
   The existing model-patcher wrapper owns this; global bookkeeping is unchanged.
   FLF `loop_all` adds a two-sided closing target: carried past context and a
   copy of the opening AV context. Shared editable-tail settings open its leading
-  edge with a reversed ramp (or flat strength); suffix checks cover only the
+  edge with a reversed ramp (or flat strength), with peak strength fixed at 1;
+  suffix checks cover only the
   remaining protected region. Each edge fits its native latent boundaries and
   absolute audio ticks. Closed checkpoints retain the full
   decode-safe timeline and record `loop_trim_frames`/`loop_window_frames`.
+  `web/frame_controls.js` removes the retired strength/clock controls when loading
+  older workflows while preserving their editable-tail length and profile.
 - [`prompt_schedule.py`](../conditioning/prompt_schedule.py): encodes per-branch
   prompts upstream. The continuation sampler selects entries by absolute cycle,
   rebuilds regional token lengths or masked overlap pairs, and invalidates text

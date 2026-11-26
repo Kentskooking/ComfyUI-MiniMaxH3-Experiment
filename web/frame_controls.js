@@ -37,6 +37,22 @@ app.registerExtension({
     name: "H3Experiments.FrameControls",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (!["H3ExperimentsContinuationSampler", "H3ExperimentsFLFMotionContinuity"].includes(nodeData.name)) return;
+        if (nodeData.name === "H3ExperimentsContinuationSampler") {
+            const configure = nodeType.prototype.configure;
+            nodeType.prototype.configure = function (info) {
+                const values = info.widgets_values;
+                // Old order ended with tail frames, strength, profile, model clock.
+                const retiredInput = info.inputs?.some(input => ["editable_tail_strength", "model_clock"].includes(input.name));
+                if (Array.isArray(values) && (values.length > 7 || typeof values[6] === "number" || (values.length === 7 && retiredInput))) {
+                    info = {...info, widgets_values: [...values.slice(0, 6), values[7] ?? "flat"]};
+                }
+                const result = configure.call(this, info);
+                for (let index = (this.inputs?.length ?? 0) - 1; index >= 0; index--) {
+                    if (["editable_tail_strength", "model_clock"].includes(this.inputs[index].name)) this.removeInput(index);
+                }
+                return result;
+            };
+        }
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);

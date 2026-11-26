@@ -268,7 +268,7 @@ class ContinuationTests(unittest.TestCase):
             _, continued, _ = self.run_cycles(2, latent_image=self.latent(209), context_frames=100, resume_state=state)
             self.assertEqual(continued["frames"], 328)
 
-    def test_position_offsets_keep_anchors_and_text_fixed_with_separate_audio_clock(self):
+    def test_position_offsets_rebase_anchors_and_keep_text_fixed_with_separate_audio_clock(self):
         layout = PackedLayout(8, 17, 4, 6, 94, keyframes=[{"resolved_frame_index": 0, "latent": self.fixture.images[0]}])
         positions = layout.position_ids.clone()
         captured = {}
@@ -280,11 +280,11 @@ class ContinuationTests(unittest.TestCase):
         shifted = captured["minimax_payload"]["layout"]
         for start, stop, kind in layout.segments:
             expected = positions[start:stop].clone()
-            if kind == "video":
-                expected[:, 0] += 17 * c.FRAME_RESCALE
-            elif kind == "audio":
-                expected[:, 0] += 28
-            torch.testing.assert_close(shifted.position_ids[start:stop], expected, rtol=0, atol=0)
+            if kind == "audio":
+                expected[:, 0] += 28 - 17 * c.FRAME_RESCALE
+            elif kind not in ("text", "video"):
+                expected[:, 0] -= 17 * c.FRAME_RESCALE
+            torch.testing.assert_close(shifted.position_ids[start:stop], expected, rtol=0, atol=1e-10)
         torch.testing.assert_close(layout.position_ids, positions, rtol=0, atol=0)
 
     def test_failed_cycle_keeps_only_completed_checkpoint(self):
@@ -324,9 +324,14 @@ class ContinuationTests(unittest.TestCase):
                         layout = PackedLayout(8, video_latent_t(window), 4, 6,
                             c.audio_tick(start + window) - c.audio_tick(start), keyframes=keyframes, refs=refs)
                         original = layout.position_ids.clone()
-                        global_pos = c.offset_positions(capture, None, None, None, {}, {"layout": layout}, start_frame=start)
+                        global_pos = original.clone()
+                        for a, b, kind in layout.segments:
+                            if kind == "video":
+                                global_pos[a:b, 0] += start * c.FRAME_RESCALE
+                            elif kind == "audio":
+                                global_pos[a:b, 0] += c.audio_tick(start)
                         local_pos = c.offset_positions(capture, None, None, None, {}, {"layout": layout},
-                            start_frame=start, model_clock="window_local")
+                            start_frame=start)
                         torch.testing.assert_close(layout.position_ids, original, rtol=0, atol=0)
                         torch.testing.assert_close(local_pos[:, 1:], global_pos[:, 1:], rtol=0, atol=0)
                         torch.testing.assert_close(local_pos[:8], global_pos[:8], rtol=0, atol=0)
@@ -347,15 +352,28 @@ class ContinuationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "protected video prefix"):
             c.append_future(history, target, 39)
 
-    def test_zero_editable_tail_or_strength_matches_original_native_sampling(self):
+    def test_fixed_sampler_settings_and_zero_editable_tail(self):
+        schema = self.node.INPUT_TYPES()
+        for section in ("required", "optional", "hidden"):
+            self.assertNotIn("editable_tail_strength", schema[section])
+            self.assertNotIn("model_clock", schema[section])
         baseline, state, _ = self.run_cycles(3)
-        for settings in ({"editable_tail_frames": 0, "editable_tail_strength": 1.},
-                         {"editable_tail_frames": 17, "editable_tail_strength": 0.}):
-            actual, returned, _ = self.run_cycles(3, **settings)
-            for a, b in zip(actual["samples"].tensors, baseline["samples"].tensors):
-                torch.testing.assert_close(a, b, rtol=0, atol=0)
-            self.assertEqual(returned.keys(), state.keys())
-            self.assertNotIn("editable_tail_frames", returned)
+        actual, returned, _ = self.run_cycles(3, editable_tail_frames=0)
+        for a, b in zip(actual["samples"].tensors, baseline["samples"].tensors):
+            torch.testing.assert_close(a, b, rtol=0, atol=0)
+        self.assertEqual(returned.keys(), state.keys())
+        self.assertNotIn("editable_tail_frames", returned)
+        self.assertEqual(returned["model_clock"], "window_local")
+
+    def test_resume_uses_fixed_settings_instead_of_old_checkpoint_preferences(self):
+        _, state, _ = self.run_cycles(2, editable_tail_frames=17)
+        state = {**state, "model_clock": "global", "editable_tail_strength": .5}
+        with patch.object(c, "carry_prefix", wraps=c.carry_prefix) as carry:
+            _, resumed, report = self.run_cycles(3, editable_tail_frames=17, resume_state=state)
+        self.assertEqual(carry.call_args.args[6], 1.)
+        self.assertEqual(resumed["editable_tail_strength"], 1.)
+        self.assertEqual(resumed["model_clock"], "window_local")
+        self.assertIn("strength 1, flat", report)
 
     def test_editable_tail_replaces_history_with_absolute_audio_alignment(self):
         for context, window in ((39, 56), (90, 107)):
