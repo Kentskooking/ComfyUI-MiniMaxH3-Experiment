@@ -14,7 +14,7 @@ from .sampling.replay import H3ReplayCapture, H3ReplayProbe
 from .masks.mask_profile import H3MaskProfile
 from .masks.mask_profile_preview import H3MaskProfilePreview
 from .conditioning.reference_blend import H3OmniReferenceBlend
-from .conditioning.embedding_loader import MiniMaxH3EmbeddingLoader
+from .conditioning.embedding_loader import MiniMaxH3EmbeddingLoader, MiniMaxH3PostQwenEmbeddingLoader
 from .conditioning.prompt_schedule import H3ContinuationPromptSchedule
 from .conditioning.continuation_i2v import H3ContinuationI2VSchedule
 from .conditioning.flf_chain import H3FLFContinuationSchedule
@@ -57,6 +57,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsMaskProfilePreview": H3MaskProfilePreview,
     "H3ExperimentsOmniReferenceBlend": H3OmniReferenceBlend,
     "MiniMaxH3EmbeddingLoader": MiniMaxH3EmbeddingLoader,
+    "MiniMaxH3PostQwenEmbeddingLoader": MiniMaxH3PostQwenEmbeddingLoader,
     "H3ExperimentsVirtualHeadStart": H3VirtualHeadStart,
     "H3ExperimentsGeneratedTimelineOffset": H3GeneratedTimelineOffset,
     "H3ExperimentsVideoLength": MiniMaxVideoLength,
@@ -93,6 +94,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsMaskProfilePreview": "H3 Mask Profile Preview",
     "H3ExperimentsOmniReferenceBlend": "H3 Omni Reference Blend",
     "MiniMaxH3EmbeddingLoader": "MiniMax H3 Embedding Loader",
+    "MiniMaxH3PostQwenEmbeddingLoader": "MiniMax H3 Post-Qwen Embedding Loader",
     "H3ExperimentsVirtualHeadStart": "H3 Virtual Head Start",
     "H3ExperimentsGeneratedTimelineOffset": "H3 Generated Timeline Forward Offset (Beta)",
     "H3ExperimentsVideoLength": "Minimax Video Length",

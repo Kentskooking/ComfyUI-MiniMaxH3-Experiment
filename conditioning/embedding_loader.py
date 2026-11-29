@@ -1,3 +1,7 @@
+import json
+import struct
+
+import torch
 import comfy.utils
 import folder_paths
 from comfy.sd import CLIP
@@ -6,6 +10,36 @@ from comfy_api.latest import io
 
 
 _WEIGHT_KEY = "minimax_h3_embedding_weight"
+_PRE_QWEN_KEY = "qwen3vl_32b"
+_POST_QWEN_KEY = "qwen3vl_32b_post"
+_POST_QWEN_MEAN_KEY = "chan_mean"
+_H3_TEXT_WIDTH = 5120
+
+
+def _safetensors_has_key(path, key):
+    try:
+        with open(path, "rb") as handle:
+            raw_len = handle.read(8)
+            if len(raw_len) != 8:
+                return False
+            header_len = struct.unpack("<Q", raw_len)[0]
+            if header_len == 0 or header_len > 1_048_576:
+                return False
+            header = json.loads(handle.read(header_len).decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    return isinstance(header, dict) and key in header
+
+
+def _list_embeddings(key):
+    matched = []
+    for name in folder_paths.get_filename_list("embeddings"):
+        if not name.lower().endswith(".safetensors"):
+            continue
+        path = folder_paths.get_full_path("embeddings", name)
+        if path is not None and _safetensors_has_key(path, key):
+            matched.append(name)
+    return matched
 
 
 def _weight_conditioning(cond, tokens):
@@ -95,9 +129,8 @@ class MiniMaxH3EmbeddingLoader(io.ComfyNode):
             description="Add a textual inversion embedding to this MiniMax H3 CLIP. Chain loaders to apply embeddings in order.",
             inputs=[
                 io.Clip.Input("clip"),
-                io.Combo.Input("embedding_name", options=[
-                    name for name in folder_paths.get_filename_list("embeddings") if name.lower().endswith(".safetensors")
-                ], tooltip="A MiniMax H3 video embedding with qwen3vl_32b vectors."),
+                io.Combo.Input("embedding_name", options=_list_embeddings(_PRE_QWEN_KEY),
+                               tooltip="A MiniMax H3 video embedding with qwen3vl_32b vectors."),
                 io.Float.Input("strength", default=1.0, min=0.0, max=10.0, step=0.01,
                                tooltip="Multiplier on the embedding vectors before Qwen encodes them. 0 turns the embedding off."),
                 io.Float.Input("weight", default=1.0, min=-10.0, max=10.0, step=0.01, optional=True,
@@ -125,3 +158,71 @@ class MiniMaxH3EmbeddingLoader(io.ComfyNode):
             clip = _H3WeightedCLIP(clip)
         clip.tokenizer = _H3EmbeddingTokenizer(tokenizer, embeddings + ((path, strength, weight),))
         return io.NodeOutput(clip)
+
+
+class MiniMaxH3PostQwenEmbeddingLoader(io.ComfyNode):
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="MiniMaxH3PostQwenEmbeddingLoader",
+            display_name="MiniMax H3 Post-Qwen Embedding Loader",
+            category="MiniMax H3 Experiments/conditioning",
+            search_aliases=["h3 post qwen", "post qwen embedding", "h3 conditioning embedding"],
+            description="Append post-Qwen layer-50 conditioning vectors directly onto MiniMax H3 conditioning, bypassing Qwen. Chain loaders to combine embeddings.",
+            inputs=[
+                io.Conditioning.Input("conditioning"),
+                io.Combo.Input("embedding_name", options=_list_embeddings(_POST_QWEN_KEY),
+                               tooltip="A MiniMax H3 post-Qwen embedding in safetensors format containing qwen3vl_32b_post vectors."),
+                io.Float.Input("weight", default=1.0, min=-10.0, max=10.0, step=0.05,
+                               tooltip="Scales the learned residual around chan_mean when present (0 disables, 1 uses exact trained vectors, >1 amplifies)."),
+            ],
+            outputs=[io.Conditioning.Output()],
+        )
+
+    @classmethod
+    def execute(cls, conditioning, embedding_name, weight=1.0) -> io.NodeOutput:
+        if weight == 0.0:
+            return io.NodeOutput(conditioning)
+        if not embedding_name.lower().endswith(".safetensors"):
+            raise ValueError("Choose a MiniMax H3 post-Qwen embedding in safetensors format.")
+        path = folder_paths.get_full_path_or_raise("embeddings", embedding_name)
+        state = comfy.utils.load_torch_file(path, safe_load=True)
+        vectors = state.get(_POST_QWEN_KEY)
+        if (vectors is None or vectors.ndim not in (1, 2) or vectors.shape[-1] != _H3_TEXT_WIDTH
+                or vectors.numel() == 0 or not vectors.is_floating_point()):
+            raise ValueError(
+                f"Expected '{_POST_QWEN_KEY}' vectors of width {_H3_TEXT_WIDTH} in {embedding_name} "
+                f"(use MiniMax H3 Embedding Loader for pre-Qwen 'qwen3vl_32b' embeddings)."
+            )
+        rows = vectors.reshape(-1, _H3_TEXT_WIDTH)
+        if weight != 1.0:
+            chan_mean = state.get(_POST_QWEN_MEAN_KEY)
+            if chan_mean is not None:
+                if chan_mean.ndim not in (1, 2) or chan_mean.shape[-1] != _H3_TEXT_WIDTH or not chan_mean.is_floating_point():
+                    raise ValueError(f"Expected '{_POST_QWEN_MEAN_KEY}' of width {_H3_TEXT_WIDTH} in {embedding_name}.")
+                mean = chan_mean.reshape(1, _H3_TEXT_WIDTH).float()
+                rows = mean + float(weight) * (rows.float() - mean)
+            else:
+                rows = rows.float() * float(weight)
+
+        added = rows.shape[0]
+        updated = []
+        for cond, metadata in conditioning:
+            if not torch.is_tensor(cond) or cond.ndim != 3 or cond.shape[-1] != _H3_TEXT_WIDTH:
+                raise ValueError(f"Expected MiniMax H3 conditioning with width {_H3_TEXT_WIDTH}.")
+            append_rows = rows.to(device=cond.device, dtype=cond.dtype).unsqueeze(0).expand(cond.shape[0], -1, -1)
+            merged = torch.cat([cond, append_rows], dim=1)
+            meta = metadata.copy()
+            tags = metadata.get("minimax_token_tags")
+            if tags is not None:
+                if tags.shape[-1] != cond.shape[1]:
+                    raise ValueError(
+                        f"minimax_token_tags length {tags.shape[-1]} does not match conditioning length {cond.shape[1]}."
+                    )
+                extra_shape = (*tags.shape[:-1], added)
+                meta["minimax_token_tags"] = torch.cat(
+                    [tags, torch.ones(extra_shape, dtype=tags.dtype, device=tags.device)],
+                    dim=-1,
+                )
+            updated.append([merged, meta])
+        return io.NodeOutput(updated)
