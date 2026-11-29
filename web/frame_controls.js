@@ -60,7 +60,8 @@ app.registerExtension({
     name: "H3Experiments.FrameControls",
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (!["H3ExperimentsContinuationSampler", "H3ExperimentsFLFMotionContinuity",
-            "H3ExperimentsPrepareBridge", "H3ExperimentsPrepareAVSeamRefinement"].includes(nodeData.name)) return;
+            "H3ExperimentsPrepareBridge", "H3ExperimentsPrepareAVSeamRefinement",
+            "H3ExperimentsFLFSeamChainSampler", "H3ExperimentsLatentBridgeChainSampler", "H3ExperimentsSegmentChainSampler"].includes(nodeData.name)) return;
         if (nodeData.name === "H3ExperimentsContinuationSampler") {
             const configure = nodeType.prototype.configure;
             nodeType.prototype.configure = function (info) {
@@ -87,8 +88,9 @@ app.registerExtension({
                 widget.options.step2 = 17;
                 steppedWidget(this, widget, snap, (value, direction) => snap(
                     (direction > 0 ? Math.floor(value / 17) + 1 : Math.ceil(value / 17) - 1) * 17));
-            } else if (["H3ExperimentsPrepareBridge", "H3ExperimentsPrepareAVSeamRefinement"].includes(nodeData.name)) {
-                const refinement = nodeData.name === "H3ExperimentsPrepareAVSeamRefinement";
+            } else if (["H3ExperimentsPrepareBridge", "H3ExperimentsPrepareAVSeamRefinement",
+                "H3ExperimentsFLFSeamChainSampler", "H3ExperimentsLatentBridgeChainSampler", "H3ExperimentsSegmentChainSampler"].includes(nodeData.name)) {
+                const refinement = ["H3ExperimentsPrepareAVSeamRefinement", "H3ExperimentsFLFSeamChainSampler"].includes(nodeData.name);
                 const sides = [["context_a_frames", refinement ? "editable_a_tail" : "editable_tail", tailBoundaries],
                                ["context_b_frames", refinement ? "editable_b_head" : "editable_head", headBoundaries]];
                 const restore = sides.map(([contextId, editId, boundaries]) => {
@@ -124,6 +126,12 @@ app.registerExtension({
                     for (const update of restore) update();
                     return result;
                 };
+                const inset = this.widgets.find(w => w.name === "endpoint_inset_frames");
+                if (inset) {
+                    const snap = value => Math.max(-9996, Math.min(9996, Math.sign(value) * Math.floor(Math.abs(value) / 17 + .5) * 17)) || 0;
+                    steppedWidget(this, inset, snap, (value, direction) => snap(
+                        (direction > 0 ? Math.floor(value / 17) + 1 : Math.ceil(value / 17) - 1) * 17));
+                }
             } else {
                 const widget = this.widgets.find(w => w.name === "editable_tail_frames");
                 const context = this.widgets.find(w => w.name === "context_frames");

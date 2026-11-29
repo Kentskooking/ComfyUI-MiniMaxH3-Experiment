@@ -1,0 +1,2187 @@
+{
+  "id": "c8f033ed-9941-4d7e-858b-66b70f485273",
+  "revision": 0,
+  "version": 0.4,
+  "last_node_id": 41,
+  "last_link_id": 50,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "LoadImage",
+      "pos": [
+        30,
+        70
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            4
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "general_072_1_Fluffy_Landscape_Memories.png"
+      ]
+    },
+    {
+      "id": 2,
+      "type": "LoadImage",
+      "pos": [
+        470,
+        70
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            5
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "general_073_3_Fluffy_Landscape_Water_Final_V2_Topaz.png"
+      ]
+    },
+    {
+      "id": 3,
+      "type": "LoadImage",
+      "pos": [
+        30,
+        570
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            6
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "003.png"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "LoadImage",
+      "pos": [
+        470,
+        570
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            7
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "general_079_1_Pawing_Back_the_Veil_With_Sound_60fps_2196p.png"
+      ]
+    },
+    {
+      "id": 5,
+      "type": "LoadImage",
+      "pos": [
+        30,
+        1070
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            8
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "frame_0024 (1).png"
+      ]
+    },
+    {
+      "id": 6,
+      "type": "LoadImage",
+      "pos": [
+        470,
+        1070
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            9
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "frame_0022.png"
+      ]
+    },
+    {
+      "id": 7,
+      "type": "LoadImage",
+      "pos": [
+        30,
+        1570
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            10
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "frame_0017.png"
+      ]
+    },
+    {
+      "id": 8,
+      "type": "LoadImage",
+      "pos": [
+        470,
+        1570
+      ],
+      "size": [
+        390,
+        420
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            11
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "MASK",
+          "type": "MASK",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoadImage"
+      },
+      "widgets_values": [
+        "frame_0029.png"
+      ]
+    },
+    {
+      "id": 9,
+      "type": "UNETLoader",
+      "pos": [
+        1810,
+        70
+      ],
+      "size": [
+        410,
+        115
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            12,
+            30
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+        "default"
+      ]
+    },
+    {
+      "id": 10,
+      "type": "CLIPLoader",
+      "pos": [
+        1810,
+        255
+      ],
+      "size": [
+        410,
+        140
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            1,
+            31
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
+        "default"
+      ]
+    },
+    {
+      "id": 11,
+      "type": "VAELoader",
+      "pos": [
+        1810,
+        465
+      ],
+      "size": [
+        410,
+        100
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            2,
+            20,
+            36,
+            42,
+            49
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "minimax_h3_video_vae_int8_convrot.safetensors"
+      ]
+    },
+    {
+      "id": 12,
+      "type": "VAELoader",
+      "pos": [
+        1810,
+        635
+      ],
+      "size": [
+        410,
+        100
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            21,
+            37,
+            44,
+            50
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ]
+    },
+    {
+      "id": 13,
+      "type": "H3ExperimentsVideoLength",
+      "pos": [
+        1810,
+        805
+      ],
+      "size": [
+        410,
+        115
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "frames",
+          "type": "INT",
+          "links": [
+            3
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "seconds",
+          "type": "FLOAT",
+          "links": [],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsVideoLength"
+      },
+      "widgets_values": [
+        124
+      ]
+    },
+    {
+      "id": 14,
+      "type": "H3ExperimentsFLFContinuationSchedule",
+      "pos": [
+        960,
+        70
+      ],
+      "size": [
+        760,
+        1000
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 1
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 2
+        },
+        {
+          "name": "length",
+          "type": "INT",
+          "link": 3,
+          "widget": {
+            "name": "length"
+          }
+        },
+        {
+          "name": "image_count.images.image_1",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "image_count.images.image_2",
+          "type": "IMAGE",
+          "link": 5
+        },
+        {
+          "name": "image_count.images.image_3",
+          "type": "IMAGE",
+          "link": 6
+        },
+        {
+          "name": "image_count.images.image_4",
+          "type": "IMAGE",
+          "link": 7
+        },
+        {
+          "name": "image_count.images.image_5",
+          "type": "IMAGE",
+          "link": 8
+        },
+        {
+          "name": "image_count.images.image_6",
+          "type": "IMAGE",
+          "link": 9
+        },
+        {
+          "name": "image_count.images.image_7",
+          "type": "IMAGE",
+          "link": 10
+        },
+        {
+          "name": "image_count.images.image_8",
+          "type": "IMAGE",
+          "link": 11
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            23
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": [
+            24
+          ],
+          "slot_index": 1
+        },
+        {
+          "name": "cycles",
+          "type": "INT",
+          "links": [],
+          "slot_index": 2
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsFLFContinuationSchedule"
+      },
+      "widgets_values": [
+        512,
+        512,
+        124,
+        "8",
+        "animatediff",
+        "animatediff",
+        "animatediff",
+        "animatediff",
+        "animatediff",
+        "animatediff",
+        "animatediff",
+        true,
+        true,
+        "animatediff",
+        false,
+        ""
+      ]
+    },
+    {
+      "id": 15,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        2300,
+        70
+      ],
+      "size": [
+        440,
+        115
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 12
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            13
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "h3_general_animatediff_i2v_768_staged_v1_step002500.safetensors",
+        1.8
+      ]
+    },
+    {
+      "id": 16,
+      "type": "MiniMaxH3SigmaShift",
+      "pos": [
+        2300,
+        255
+      ],
+      "size": [
+        440,
+        115
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            14
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxH3SigmaShift"
+      },
+      "widgets_values": [
+        12.0,
+        3.0
+      ]
+    },
+    {
+      "id": 17,
+      "type": "MiniMaxH3MemoryEfficientSageAttentionPatch",
+      "pos": [
+        2300,
+        440
+      ],
+      "size": [
+        440,
+        70
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            15
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxH3MemoryEfficientSageAttentionPatch"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 18,
+      "type": "ModelPreviewOverrideKJ",
+      "pos": [
+        2300,
+        580
+      ],
+      "size": [
+        440,
+        390
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 15
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            16,
+            22
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelPreviewOverrideKJ"
+      },
+      "widgets_values": [
+        512,
+        75,
+        true,
+        73,
+        12,
+        "taeh3.safetensors"
+      ]
+    },
+    {
+      "id": 19,
+      "type": "H3ExperimentsFLFClipBatchSampler",
+      "pos": [
+        3290,
+        70
+      ],
+      "size": [
+        450,
+        450
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 16
+        },
+        {
+          "name": "noise",
+          "type": "NOISE",
+          "link": 17
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 18
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 19
+        },
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "link": 23
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 24
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "link": 20
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 21
+        }
+      ],
+      "outputs": [
+        {
+          "name": "clip batch",
+          "type": "H3_EXPERIMENTS_CLIP_BATCH",
+          "links": [
+            39
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "batch manifest",
+          "type": "STRING",
+          "links": [
+            25
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsFLFClipBatchSampler"
+      },
+      "widgets_values": [
+        "separate_pairs",
+        "h3_bridge/chains/separate_pairs/source"
+      ]
+    },
+    {
+      "id": 20,
+      "type": "RandomNoise",
+      "pos": [
+        2800,
+        70
+      ],
+      "size": [
+        420,
+        110
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            17
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RandomNoise"
+      },
+      "widgets_values": [
+        595670514234437,
+        "fixed"
+      ]
+    },
+    {
+      "id": 21,
+      "type": "BasicScheduler",
+      "pos": [
+        2800,
+        245
+      ],
+      "size": [
+        420,
+        150
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 22
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            19
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BasicScheduler"
+      },
+      "widgets_values": [
+        "simple",
+        20,
+        1.0
+      ]
+    },
+    {
+      "id": 22,
+      "type": "KSamplerSelect",
+      "pos": [
+        2800,
+        465
+      ],
+      "size": [
+        420,
+        90
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            18
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSamplerSelect"
+      },
+      "widgets_values": [
+        "euler"
+      ]
+    },
+    {
+      "id": 23,
+      "type": "PreviewAny",
+      "pos": [
+        3290,
+        600
+      ],
+      "size": [
+        450,
+        300
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 25
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 24,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        2300,
+        1240
+      ],
+      "size": [
+        440,
+        115
+      ],
+      "flags": {},
+      "order": 24,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 26
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            27
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "h3_general_animatediff_i2v_768_staged_v1_step002500.safetensors",
+        1.0
+      ]
+    },
+    {
+      "id": 25,
+      "type": "MiniMaxH3SigmaShift",
+      "pos": [
+        2300,
+        1425
+      ],
+      "size": [
+        440,
+        115
+      ],
+      "flags": {},
+      "order": 25,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 27
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            28
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxH3SigmaShift"
+      },
+      "widgets_values": [
+        12.0,
+        2.0
+      ]
+    },
+    {
+      "id": 26,
+      "type": "MiniMaxH3MemoryEfficientSageAttentionPatch",
+      "pos": [
+        2300,
+        1610
+      ],
+      "size": [
+        440,
+        70
+      ],
+      "flags": {},
+      "order": 26,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 28
+        }
+      ],
+      "outputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "links": [
+            29
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxH3MemoryEfficientSageAttentionPatch"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 27,
+      "type": "ModelPreviewOverrideKJ",
+      "pos": [
+        2300,
+        1750
+      ],
+      "size": [
+        440,
+        390
+      ],
+      "flags": {},
+      "order": 27,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 29
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            32,
+            38
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "ModelPreviewOverrideKJ"
+      },
+      "widgets_values": [
+        512,
+        75,
+        true,
+        73,
+        12,
+        "taeh3.safetensors"
+      ]
+    },
+    {
+      "id": 28,
+      "type": "LoraLoaderModelOnly",
+      "pos": [
+        1810,
+        1240
+      ],
+      "size": [
+        410,
+        115
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 30
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            26
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "LoraLoaderModelOnly"
+      },
+      "widgets_values": [
+        "dmad_minimax_h3_4step_full_critic_comfyui.safetensors",
+        1.0
+      ]
+    },
+    {
+      "id": 29,
+      "type": "H3ExperimentsLatentBridgeChainSampler",
+      "pos": [
+        3290,
+        1240
+      ],
+      "size": [
+        450,
+        650
+      ],
+      "flags": {},
+      "order": 31,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip_batch",
+          "type": "H3_EXPERIMENTS_CLIP_BATCH",
+          "link": 39
+        },
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 32
+        },
+        {
+          "name": "noise",
+          "type": "NOISE",
+          "link": 33
+        },
+        {
+          "name": "sampler",
+          "type": "SAMPLER",
+          "link": 34
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 35
+        },
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 31
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "link": 36
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 37
+        }
+      ],
+      "outputs": [
+        {
+          "name": "full AV sequence",
+          "type": "LATENT",
+          "links": [
+            41,
+            43,
+            48
+          ],
+          "slot_index": 0
+        },
+        {
+          "name": "chain report",
+          "type": "STRING",
+          "links": [
+            40
+          ],
+          "slot_index": 1
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsLatentBridgeChainSampler"
+      },
+      "widgets_values": [
+        "animatediff",
+        29,
+        true,
+        5,
+        5,
+        "ramp",
+        -17,
+        39,
+        39
+      ]
+    },
+    {
+      "id": 30,
+      "type": "RandomNoise",
+      "pos": [
+        2800,
+        1240
+      ],
+      "size": [
+        420,
+        110
+      ],
+      "flags": {},
+      "order": 28,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "NOISE",
+          "type": "NOISE",
+          "links": [
+            33
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "RandomNoise"
+      },
+      "widgets_values": [
+        595670514234437,
+        "fixed"
+      ]
+    },
+    {
+      "id": 31,
+      "type": "BasicScheduler",
+      "pos": [
+        2800,
+        1415
+      ],
+      "size": [
+        420,
+        150
+      ],
+      "flags": {},
+      "order": 30,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 38
+        }
+      ],
+      "outputs": [
+        {
+          "name": "SIGMAS",
+          "type": "SIGMAS",
+          "links": [
+            35
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BasicScheduler"
+      },
+      "widgets_values": [
+        "simple",
+        4,
+        1.0
+      ]
+    },
+    {
+      "id": 32,
+      "type": "KSamplerSelect",
+      "pos": [
+        2800,
+        1635
+      ],
+      "size": [
+        420,
+        90
+      ],
+      "flags": {},
+      "order": 29,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "SAMPLER",
+          "type": "SAMPLER",
+          "links": [
+            34
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "KSamplerSelect"
+      },
+      "widgets_values": [
+        "lcm"
+      ]
+    },
+    {
+      "id": 33,
+      "type": "PreviewAny",
+      "pos": [
+        3830,
+        1240
+      ],
+      "size": [
+        440,
+        600
+      ],
+      "flags": {},
+      "order": 32,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 40
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 34,
+      "type": "VAEDecode",
+      "pos": [
+        4380,
+        1240
+      ],
+      "size": [
+        330,
+        95
+      ],
+      "flags": {},
+      "order": 33,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 41
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 42
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            45
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 35,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        4380,
+        1405
+      ],
+      "size": [
+        330,
+        95
+      ],
+      "flags": {},
+      "order": 34,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 43
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 44
+        }
+      ],
+      "outputs": [
+        {
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            46
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecodeAudio"
+      },
+      "widgets_values": []
+    },
+    {
+      "id": 36,
+      "type": "CreateVideo",
+      "pos": [
+        4380,
+        1570
+      ],
+      "size": [
+        330,
+        220
+      ],
+      "flags": {},
+      "order": 35,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 45
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 46
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            47
+          ],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CreateVideo"
+      },
+      "widgets_values": [
+        24.0,
+        "auto",
+        "sRGB",
+        "auto",
+        "none"
+      ]
+    },
+    {
+      "id": 37,
+      "type": "H3ExperimentsSaveBridgeClip",
+      "pos": [
+        4780,
+        1240
+      ],
+      "size": [
+        450,
+        550
+      ],
+      "flags": {},
+      "order": 36,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 47
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 48
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "link": 49
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 50
+        }
+      ],
+      "outputs": [
+        {
+          "name": "clip",
+          "type": "H3_EXPERIMENTS_CLIP",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsSaveBridgeClip"
+      },
+      "widgets_values": [
+        "h3_bridge/chains/separate_pairs/connected"
+      ]
+    },
+    {
+      "id": 38,
+      "type": "MarkdownNote",
+      "pos": [
+        960,
+        1180
+      ],
+      "size": [
+        760,
+        580
+      ],
+      "flags": {},
+      "order": 37,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Eight images generate four independent FLF source clips: 1-to-2, 3-to-4, 5-to-6, 7-to-8. Three AV latent bridges fill the missing transitions.\n\nBridge defaults match MiniMax_H3_Two_Video_Bridge_Motion_Continuity_Test: 29 added frames, bind on, 5-frame editable sides, 39-frame contexts, ramp, endpoint inset -17, LCM 4, full denoise, DMAD 1 and AnimateDiff 1, shifts 12/2. All remain adjustable.\n\nSource generation separately uses Euler 20, AnimateDiff 1.8 and 124 frames. Output: 583 frames at 24 fps (24.292 seconds). No loop trimming: all generated gap frames remain."
+      ]
+    },
+    {
+      "id": 39,
+      "type": "MarkdownNote",
+      "pos": [
+        960,
+        1830
+      ],
+      "size": [
+        760,
+        780
+      ],
+      "flags": {},
+      "order": 38,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Choose eight images in timeline order. The first four are prefilled from the source-image filenames in clips 002 and 005; the other four are replaceable example images. These are fresh generations, not exact reproductions of those clips.\n\nChange number of images on H3 FLF Continuation Schedule to grow the inputs. Keep Loop all OFF. Re-anchor junction has no effect here: each source is always a native FLF job. Shared prompt is on; turn it off for individual source-transition prompts.\n\nEach source saves MP4 + .h3.safetensors before the joining pass. Its manifest path appears in Preview Any. Both passes have separate LoRA, sampler, seed, step and denoise controls. Source seeds use base + transition index; joining seeds use base + join index.\n\nChanging only join settings reuses the cached source batch. After a restart, use the muted Load FLF Clip Batch node: enter the manifest path, enable it, connect it to the joining sampler, and mute FLF Clip Batch Sampler.\n\nThe final Save Bridge Clip writes the complete connected video and AV sidecar. Restart ComfyUI and refresh the browser once to register the new nodes."
+      ]
+    },
+    {
+      "id": 40,
+      "type": "H3ExperimentsLoadFLFClipBatch",
+      "pos": [
+        3350,
+        2430
+      ],
+      "size": [
+        440,
+        130
+      ],
+      "flags": {},
+      "order": 37,
+      "mode": 2,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "clip batch",
+          "type": "H3_EXPERIMENTS_CLIP_BATCH",
+          "links": [],
+          "slot_index": 0
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsLoadFLFClipBatch"
+      },
+      "widgets_values": [
+        "h3_bridge/chains/source.h3batch.json"
+      ]
+    },
+    {
+      "id": 41,
+      "type": "MarkdownNote",
+      "pos": [
+        3850,
+        2430
+      ],
+      "size": [
+        390,
+        240
+      ],
+      "flags": {},
+      "order": 40,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {},
+      "widgets_values": [
+        "Optional reload path. After the initial batch is saved, enter the manifest path, enable this node and connect clip batch to the joining sampler. Mute H3 FLF Clip Batch Sampler to skip source generation."
+      ]
+    }
+  ],
+  "links": [
+    [
+      1,
+      10,
+      0,
+      14,
+      0,
+      "CLIP"
+    ],
+    [
+      2,
+      11,
+      0,
+      14,
+      1,
+      "VAE"
+    ],
+    [
+      3,
+      13,
+      0,
+      14,
+      2,
+      "INT"
+    ],
+    [
+      4,
+      1,
+      0,
+      14,
+      3,
+      "IMAGE"
+    ],
+    [
+      5,
+      2,
+      0,
+      14,
+      4,
+      "IMAGE"
+    ],
+    [
+      6,
+      3,
+      0,
+      14,
+      5,
+      "IMAGE"
+    ],
+    [
+      7,
+      4,
+      0,
+      14,
+      6,
+      "IMAGE"
+    ],
+    [
+      8,
+      5,
+      0,
+      14,
+      7,
+      "IMAGE"
+    ],
+    [
+      9,
+      6,
+      0,
+      14,
+      8,
+      "IMAGE"
+    ],
+    [
+      10,
+      7,
+      0,
+      14,
+      9,
+      "IMAGE"
+    ],
+    [
+      11,
+      8,
+      0,
+      14,
+      10,
+      "IMAGE"
+    ],
+    [
+      12,
+      9,
+      0,
+      15,
+      0,
+      "MODEL"
+    ],
+    [
+      13,
+      15,
+      0,
+      16,
+      0,
+      "MODEL"
+    ],
+    [
+      14,
+      16,
+      0,
+      17,
+      0,
+      "MODEL"
+    ],
+    [
+      15,
+      17,
+      0,
+      18,
+      0,
+      "MODEL"
+    ],
+    [
+      16,
+      18,
+      0,
+      19,
+      0,
+      "MODEL"
+    ],
+    [
+      17,
+      20,
+      0,
+      19,
+      1,
+      "NOISE"
+    ],
+    [
+      18,
+      22,
+      0,
+      19,
+      2,
+      "SAMPLER"
+    ],
+    [
+      19,
+      21,
+      0,
+      19,
+      3,
+      "SIGMAS"
+    ],
+    [
+      20,
+      11,
+      0,
+      19,
+      6,
+      "VAE"
+    ],
+    [
+      21,
+      12,
+      0,
+      19,
+      7,
+      "VAE"
+    ],
+    [
+      22,
+      18,
+      0,
+      21,
+      0,
+      "MODEL"
+    ],
+    [
+      23,
+      14,
+      0,
+      19,
+      4,
+      "CONDITIONING"
+    ],
+    [
+      24,
+      14,
+      1,
+      19,
+      5,
+      "LATENT"
+    ],
+    [
+      25,
+      19,
+      1,
+      23,
+      0,
+      "STRING"
+    ],
+    [
+      26,
+      28,
+      0,
+      24,
+      0,
+      "MODEL"
+    ],
+    [
+      27,
+      24,
+      0,
+      25,
+      0,
+      "MODEL"
+    ],
+    [
+      28,
+      25,
+      0,
+      26,
+      0,
+      "MODEL"
+    ],
+    [
+      29,
+      26,
+      0,
+      27,
+      0,
+      "MODEL"
+    ],
+    [
+      30,
+      9,
+      0,
+      28,
+      0,
+      "MODEL"
+    ],
+    [
+      31,
+      10,
+      0,
+      29,
+      5,
+      "CLIP"
+    ],
+    [
+      32,
+      27,
+      0,
+      29,
+      1,
+      "MODEL"
+    ],
+    [
+      33,
+      30,
+      0,
+      29,
+      2,
+      "NOISE"
+    ],
+    [
+      34,
+      32,
+      0,
+      29,
+      3,
+      "SAMPLER"
+    ],
+    [
+      35,
+      31,
+      0,
+      29,
+      4,
+      "SIGMAS"
+    ],
+    [
+      36,
+      11,
+      0,
+      29,
+      6,
+      "VAE"
+    ],
+    [
+      37,
+      12,
+      0,
+      29,
+      7,
+      "VAE"
+    ],
+    [
+      38,
+      27,
+      0,
+      31,
+      0,
+      "MODEL"
+    ],
+    [
+      39,
+      19,
+      0,
+      29,
+      0,
+      "H3_EXPERIMENTS_CLIP_BATCH"
+    ],
+    [
+      40,
+      29,
+      1,
+      33,
+      0,
+      "STRING"
+    ],
+    [
+      41,
+      29,
+      0,
+      34,
+      0,
+      "LATENT"
+    ],
+    [
+      42,
+      11,
+      0,
+      34,
+      1,
+      "VAE"
+    ],
+    [
+      43,
+      29,
+      0,
+      35,
+      0,
+      "LATENT"
+    ],
+    [
+      44,
+      12,
+      0,
+      35,
+      1,
+      "VAE"
+    ],
+    [
+      45,
+      34,
+      0,
+      36,
+      0,
+      "IMAGE"
+    ],
+    [
+      46,
+      35,
+      0,
+      36,
+      1,
+      "AUDIO"
+    ],
+    [
+      47,
+      36,
+      0,
+      37,
+      0,
+      "VIDEO"
+    ],
+    [
+      48,
+      29,
+      0,
+      37,
+      1,
+      "LATENT"
+    ],
+    [
+      49,
+      11,
+      0,
+      37,
+      2,
+      "VAE"
+    ],
+    [
+      50,
+      12,
+      0,
+      37,
+      3,
+      "VAE"
+    ]
+  ],
+  "groups": [
+    {
+      "title": "Eight images in timeline order - replace with your own",
+      "bounding": [
+        0,
+        0,
+        900,
+        2040
+      ],
+      "color": "#35566e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "title": "FLF schedule and shared models",
+      "bounding": [
+        920,
+        0,
+        1330,
+        1120
+      ],
+      "color": "#35566e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "title": "Pass 1 - generate and save source clips",
+      "bounding": [
+        2270,
+        0,
+        1510,
+        1120
+      ],
+      "color": "#3f6653",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "title": "Pass 2 - bridge images 2-to-3, 4-to-5 and 6-to-7",
+      "bounding": [
+        1780,
+        1160,
+        2550,
+        1140
+      ],
+      "color": "#654f78",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "title": "Complete video and sidecar",
+      "bounding": [
+        4350,
+        1160,
+        940,
+        800
+      ],
+      "color": "#3f6653",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "title": "Reuse saved source batch after a restart",
+      "bounding": [
+        3320,
+        2350,
+        950,
+        500
+      ],
+      "color": "#655c46",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.5,
+      "offset": [
+        20,
+        30
+      ]
+    },
+    "frontendVersion": "1.57.6"
+  }
+}

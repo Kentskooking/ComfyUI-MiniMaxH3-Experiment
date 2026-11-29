@@ -2,6 +2,94 @@
 
 [Installation and examples](../README.md)
 
+## H3 Segment Chain Sampler and H3 Segment Review (Beta)
+
+The sampler generates separate image-pair sources and latent bridges. It outputs
+the complete AV latent and **review data**. Connect the latent to standard video
+and audio decoders; the example uses Video Combine with `save_output` off for
+the original preview. Source clips retain their saved sidecars.
+
+Add the optional review node before generating and connect **review data**.
+Its own full AV latent feeds a separate decode/Video Combine branch, which
+controls saving. Rerolls change this reviewed output; the sampler's original
+latent and preview remain cached. The gallery uses that downstream video file
+without another export or a full-video player inside the review node. VHS Video
+Combine, Save Video and H3 Save Bridge Clip output previews are supported.
+
+Select sources or bridges, then click **Reroll selected** or ComfyUI's **Run**.
+Selected operations use fresh seeds. Directly affected bridge sides repair
+automatically: only the affected half of the bridge is editable, tapering toward
+its center; both surrounding sources and the opposite half stay locked. These
+repairs do not trigger further repairs. Explicitly selecting a bridge rerolls
+its full configured window, including its editable A tail and B head.
+
+To replace an image, change its normal image input, select the corresponding
+source tile, then click **Reroll selected**. The sampler passes the updated
+conditioning to that existing review session without regenerating the chain.
+Earlier review edits and the sampler's original latent are preserved. For
+example, replacing image 8 and selecting Source 4 rerolls Source 4 and repairs
+the end of Bridge 3. Select every source whose changed inputs you want to apply.
+
+Bridge playback always includes surrounding context. **Reload preview** retries
+media loading without queuing generation or changing selections. There are no
+saved-run loading, start-chain, affected-joins or playback-context controls.
+
+The live session uses a temporary JSON assembly manifest. It references existing
+source sidecars and separate bridge/edit pieces; rerolls save only changed
+regions. Original and reviewed outputs share unchanged pieces. The complete AV
+latent is assembled in memory for decoding, never saved as a review checkpoint.
+There is no revision history or restart recovery. Use an even image count and Loop all off.
+Changing sampler inputs without a pending selection creates a new chain.
+Changing the image count, canvas, source duration or bridge duration also needs
+a new chain; selective rerolls preserve the existing timeline's dimensions.
+
+## H3 multi-image clip chains (Beta)
+
+**H3 FLF Clip Batch Sampler** uses the existing **H3 FLF Continuation Schedule**
+as independent first/last-frame jobs. Keep Loop all off; junction re-anchoring
+does not affect this sampler. Adjacent mode generates every image pair. Separate
+pairs generates 1-to-2, 3-to-4, and so on. Every generated clip is saved with its
+AV sidecar. A `.h3batch.json` manifest records ordering, filenames and seeds.
+Seed = source seed + zero-based transition index.
+
+**H3 FLF Seam Chain Sampler** refines alternating clips in an adjacent batch:
+clips 1-2-3, then the updated prefix-4-5, then the updated prefix-6-7. The four
+editable regions and two context controls match Prepare AV Seam Refinement.
+There is no empty gap. Two 5-frame endpoint overlaps per connector preserve
+native H3 latent phase. Eight images at 124 frames give 838 output frames.
+
+**H3 Latent Bridge Chain Sampler** connects separate-pair clips using the same
+AV bridge preparation and assembly as the two-video workflow. Bind frames and
+the signed endpoint inset keep their existing meanings. Each next join uses
+the updated prefix and a refreshed final image. Four 124-frame source clips
+with three 29-frame gaps give 583 output frames.
+
+Both joining samplers increment their own seed once per join. An odd image
+count ends with a direct shared-image seam and one 5-frame overlap. Every input
+image is used. Source generation and joining have independent model/LoRA,
+sampler, step and denoise controls. Final native decoders and Save Bridge Clip
+export the complete timeline with its sidecar. Beta quality still needs a full
+render comparison; mask/timing tests cannot establish motion quality.
+
+To reuse sources after a restart, enter the saved manifest in **H3 Load FLF Clip
+Batch**, connect it to the joining sampler, and mute the source batch sampler.
+Changing only join settings within the same cached session reuses the source
+batch automatically. Source MP4s/sidecars survive interruption; an incomplete
+manifest cannot be loaded as a complete chain.
+
+## MiniMax H3 Embedding Loader
+
+Connect **CLIP Loader → MiniMax H3 Embedding Loader → MiniMax H3 Image to
+Video**. Select the H3 safetensors embedding and use the caption as the prompt.
+Strength scales the saved vectors before Qwen encodes them. The vectors enter
+at the start of the caption, after any reference tokens. Weight scales their
+encoded token rows after Qwen, from −10 to 10. Negative weights flip the sign
+of those rows. Both controls default to 1. Setting either to 0 skips that
+loader's embedding entirely.
+
+Chain loaders to apply multiple embeddings in connection order. Each loader
+applies its own strength and weight.
+
 ## H3 Replay Capture / Replay Probe (Beta)
 
 Two V3 lab nodes save deterministic Euler denoising states and replay one
@@ -397,6 +485,12 @@ groups: ..., -34, -17, 0, 17, 34, ... . Existing saved and connected/API offsets
 remain supported. Shared junction anchors follow the same shift when enabled.
 Zero retains original timing. Qwen context, duration and cycle spacing stay
 unchanged; moving the anchor does not guarantee motion through the image.
+
+**Skip every 4th image**, off by default, uses zero inset for input images
+4, 8, 12, etc. Both passes sharing a skipped image use its unshifted timestamp;
+the next image resumes the selected inset. This experimental timing change does
+not clear carried context or change denoise. It applies only to FLF continuation
+schedules; loop closure keeps its existing context-based behavior.
 
 For an AV bridge, connect **Prepare AV Bridge positive -> Motion Continuity ->
 Basic Guider conditioning**, with **Bind frames on**. This shifts only B's still

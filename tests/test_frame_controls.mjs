@@ -46,7 +46,8 @@ test("motion controls step through signed 17-frame groups", async () => {
     }
 });
 
-test("bridge context controls snap independently and cap editable frames", async () => {
+for (const name of ["H3ExperimentsPrepareBridge", "H3ExperimentsLatentBridgeChainSampler", "H3ExperimentsSegmentChainSampler"])
+test(`${name}: context controls snap independently and cap editable frames`, async () => {
     assert.deepEqual(headBoundaries(39), [0, 1, 5, 9, 13, 17, 18, 22, 26, 30, 34, 35, 39]);
     const widget = (name, value, min) => ({name, value, options: {min, max: 90}, onClick(){},
         setValue(value){ this.value = value; this.callback(value); }});
@@ -54,7 +55,7 @@ test("bridge context controls snap independently and cap editable frames", async
                             widget("context_a_frames", 39, 39), widget("context_b_frames", 39, 0)],
         pos: [0, 0], size: [300, 100], setDirtyCanvas(){}};
     function Bridge(){}
-    await globalThis.h3Extensions[0].beforeRegisterNodeDef(Bridge, {name: "H3ExperimentsPrepareBridge"});
+    await globalThis.h3Extensions[0].beforeRegisterNodeDef(Bridge, {name});
     Bridge.prototype.onNodeCreated.call(node);
     const [tail, head, contextA, contextB] = node.widgets;
     tail.incrementValue({});
@@ -112,7 +113,8 @@ test("bridge context controls snap independently and cap editable frames", async
     assert.equal(head.value, 77);
 });
 
-test("seam refinement snaps source and connector phases independently", async () => {
+for (const name of ["H3ExperimentsPrepareAVSeamRefinement", "H3ExperimentsFLFSeamChainSampler"])
+test(`${name}: source and connector phases snap independently`, async () => {
     assert.deepEqual(connectorHeadBoundaries(34), [0,4,8,12,13,17,21,25,29,30,34]);
     assert.deepEqual(connectorTailBoundaries(34), [0,4,8,12,16,17,21,25,29,33,34]);
     const widget = (name, value, min=0) => ({name, value, options:{min,max:90},onClick(){},
@@ -122,7 +124,7 @@ test("seam refinement snaps source and connector phases independently", async ()
         widget('context_a_frames',39,39),widget('context_b_frames',39,39)],
         pos:[0,0],size:[300,100],setDirtyCanvas(){}};
     function Refine(){}
-    await globalThis.h3Extensions[0].beforeRegisterNodeDef(Refine,{name:'H3ExperimentsPrepareAVSeamRefinement'});
+    await globalThis.h3Extensions[0].beforeRegisterNodeDef(Refine,{name});
     Refine.prototype.onNodeCreated.call(node);
     const [a,ch,ct,b,ac,bc]=node.widgets;
     bc.decrementValue({});assert.equal(bc.value,39);

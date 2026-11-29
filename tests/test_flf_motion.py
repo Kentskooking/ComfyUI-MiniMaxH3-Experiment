@@ -14,6 +14,10 @@ from h3_guider_test.sampling import continuation as c
 
 
 class FLFMotionTests(unittest.TestCase):
+    def test_skip_control_defaults_off_for_existing_workflows(self):
+        schema = H3FLFMotionContinuity.INPUT_TYPES()
+        self.assertFalse(schema['optional']['skip_every_fourth_image'][1]['default'])
+
     def test_direct_conditioning_moves_only_destination_and_keeps_inputs(self):
         embedding = torch.zeros(1, 8, 32)
         first = {"resolved_frame_index": 89, "latent": torch.zeros(1, 24, 1, 4, 6)}
@@ -74,6 +78,79 @@ class FLFMotionTests(unittest.TestCase):
                         shifted = c.offset_positions(positions, None, None, None, {}, {'layout': layout}, start_frame=start)
                         row = [a for a, _, kind in layout.segments if kind == 'cond'][-1]
                         self.assertAlmostEqual(shifted[row, 0].item(), 8 + (window - 1 - inset) * c.FRAME_RESCALE)
+
+    def test_fourth_image_skip_keeps_shared_anchors_aligned_and_resumes_inset(self):
+        chain = chain_tests.FLFChainTests()
+        chain.setUp()
+        images = [chain.images[i % 3] for i in range(10)]
+        for reanchor in (False, True):
+            positive, _, cycles = chain.chain(images, reanchor_junction=reanchor)
+            for inset in (-17, 0, 17):
+                changed = H3FLFMotionContinuity.execute(positive, inset, True).result[0]
+                self.assertIs(changed[0][0], positive[0][0])
+                self.assertIs(changed[0][1][SCHEDULE_KEY]['entries'], positive[0][1][SCHEDULE_KEY]['entries'])
+                for context in (39, 90):
+                    entries = prepare_prompt_blends([changed[0][1]], cycles, 107, context)[0][SCHEDULE_KEY]['cycle_entries']
+                    previous = None
+                    for cycle, (embedding, metadata) in enumerate(entries):
+                        anchors = metadata['minimax_keyframes']
+                        destination = anchors[-1]['resolved_frame_index']
+                        natural_end = cycle * (107 - context) + 106
+                        self.assertEqual(destination, natural_end if cycle in (2, 6) else natural_end - inset)
+                        self.assertIs(embedding, positive[0][1][SCHEDULE_KEY]['entries'][cycle][0])
+                        self.assertIs(anchors[-1]['latent'], positive[0][1][SCHEDULE_KEY]['entries'][cycle][1]['minimax_keyframes'][-1]['latent'])
+                        if cycle and reanchor:
+                            self.assertEqual(anchors[0]['resolved_frame_index'], previous)
+                        self.assertEqual(len(anchors), 2 if cycle == 0 or reanchor else 1)
+                        previous = destination
+                    if reanchor and inset == -17 and context == 39:
+                        self.assertEqual([[a['resolved_frame_index'] for a in e[1]['minimax_keyframes']] for e in entries],
+                                         [[0,123], [123,191], [191,242], [242,327], [327,395],
+                                          [395,463], [463,514], [514,599], [599,667]])
+                self.assertNotIn('skip_every_fourth_image', positive[0][1][SCHEDULE_KEY])
+
+    def test_turning_skip_off_restores_uniform_timing(self):
+        chain = chain_tests.FLFChainTests()
+        chain.setUp()
+        positive, _, cycles = chain.chain(chain.images * 3)
+        enabled = H3FLFMotionContinuity.execute(positive, -17, True).result[0]
+        disabled = H3FLFMotionContinuity.execute(enabled, -17, False).result[0]
+        original = H3FLFMotionContinuity.execute(positive, -17).result[0]
+        self.assertNotIn('skip_every_fourth_image', disabled[0][1][SCHEDULE_KEY])
+        self.assertTrue(enabled[0][1][SCHEDULE_KEY]['skip_every_fourth_image'])
+        for actual in (disabled, original):
+            entries = prepare_prompt_blends([actual[0][1]], cycles, 107, 39)[0][SCHEDULE_KEY]['cycle_entries']
+            self.assertEqual([e[1]['minimax_keyframes'][-1]['resolved_frame_index'] for e in entries],
+                             [123 + 68*i for i in range(cycles)])
+
+    def test_fourth_image_skip_leaves_loop_closure_context_based(self):
+        chain = chain_tests.FLFChainTests()
+        chain.setUp()
+        positive, _, cycles = chain.chain([*chain.images, chain.images[0]], reanchor_junction=True)
+        schedule = positive[0][1][SCHEDULE_KEY]
+        schedule['entries'].append(schedule['entries'][0])
+        schedule['loop_all'] = True
+        changed = H3FLFMotionContinuity.execute(positive, -17, True).result[0]
+        entries = prepare_prompt_blends([changed[0][1]], cycles + 1, 107, 39)[0][SCHEDULE_KEY]['cycle_entries']
+        self.assertEqual(entries[-2][1]['minimax_keyframes'][-1]['resolved_frame_index'], 242)
+        self.assertEqual(entries[-1][1]['minimax_keyframes'], [])
+
+    def test_fourth_image_skip_native_sampling_matches_resumed_run(self):
+        chain = chain_tests.FLFChainTests()
+        chain.setUp()
+        positive, _, _ = chain.chain([*chain.images, *chain.images[:2]], reanchor_junction=True)
+        changed = H3FLFMotionContinuity.execute(positive, -17, True).result[0]
+        fixture = prompt_tests.PromptScheduleTests()
+        fixture.setUp()
+        fixture.fixture.guider = fixture.guider(changed, 'interaction')
+        settings = dict(latent_image=fixture.fixture.latent(107), editable_tail_frames=21, editable_tail_profile='ramp')
+        full, state, report = fixture.fixture.run_cycles(4, **settings)
+        _, checkpoint, _ = fixture.fixture.run_cycles(2, **settings)
+        resumed, _, _ = fixture.fixture.run_cycles(4, resume_state=checkpoint, **settings)
+        fixture.assert_same(full, resumed)
+        self.assertEqual(state['frames'], 311)
+        self.assertIn('3 [FLF anchors 191, 242]', report)
+        self.assertIn('4 [FLF anchors 242, 327]', report)
 
     def test_zero_inset_native_sampling_matches_original(self):
         chain = chain_tests.FLFChainTests()

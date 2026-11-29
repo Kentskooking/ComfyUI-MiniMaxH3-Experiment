@@ -156,7 +156,44 @@ for C's MP4/sidecar and also accepts a reloaded C without a second code path.
 `tests/test_seam_refinement.py` covers phase/tick alignment, complete source
 preservation, partial native sampling, independent seams and C-mask overlap.
 
+`sampling/clip_chain.py` samples independent FLF schedule entries, saves paired
+clips through `save_bridge_clip`, and sequences the existing seam/bridge
+preparation and assembly. The next join always consumes the updated prefix.
+Only the last source span is decoded to refresh a bridge endpoint between
+joins. A final shared-image pair uses a 5-frame native overlap. Batch manifests
+are output-contained JSON; reloading verifies every MP4/sidecar digest.
+
 Unimplemented ideas are recorded in [future experiments](FUTURE_EXPERIMENTS.md).
+
+`sampling/segment_review.py` separates initial chain sampling from optional live
+review. Review data carries the session and required sampler inputs through
+normal ComfyUI outputs; rerolls execute in the review node, preserving the
+upstream sampler result. It samples selected sources, selected bridges, then
+directly affected bridge halves. Automatic repairs mask only bridge rows, with
+a ramp toward the center, and preserve locked AV samples exactly. They never
+edit source context or recursively add operations.
+`sampling/segment_storage.py` stores ordered AV slice references in an atomic
+temporary JSON. Original and current manifests share existing source sidecars
+and separate bridge/edit pieces. Only changed rows/ticks are written; source
+rerolls reference their newly saved sidecars. Assembly reconstructs the full
+latent in memory, with no full-timeline checkpoint. Unreferenced session pieces
+are removed after acceptance, preserving files used by either manifest.
+A sampler invalidated by upstream image edits
+checks its connected review node's explicit pending request in the prompt. If
+the source indices and timeline dimensions match, it returns the original
+latent and updated sampling inputs under the existing review session. Review
+then applies the selected operations to the latest reviewed timeline. Accepted
+requests and requests for another sampler do not activate this reuse path.
+No global tensor
+cache, saved-run importer, revision history or restart recovery is implemented.
+Duplicate accepted requests reuse the result. The gallery observes its downstream
+video output's preview event and reuses that file for bounded playback; neither
+the sampler nor review node exports a complete video internally.
+`tests/test_segment_review.py` covers replacement, bounded repairs, independent
+outputs and duplicate requests. `tests/test_segment_storage.py` covers exact
+reconstruction, shared pieces, bounded writes, path containment and failed
+write rollback. The `.mjs` tests
+check dependency planning and media playback behavior.
 
 From the ComfyUI checkout, using its verified project interpreter on Windows:
 

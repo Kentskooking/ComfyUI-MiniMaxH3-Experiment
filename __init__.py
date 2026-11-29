@@ -2,6 +2,8 @@ from .latents.latent_composite import H3LatentCompositeMasked
 from .latents.bridge_clip import H3LoadBridgeClip, H3SaveBridgeClip
 from .sampling.bridge import H3AssembleBridge, H3PrepareBridge
 from .sampling.seam_refinement import H3BridgeEndpointFrames, H3PrepareAVSeamRefinement
+from .sampling.clip_chain import H3FLFClipBatchSampler, H3LoadFLFClipBatch, H3FLFSeamChainSampler, H3LatentBridgeChainSampler
+from .sampling.segment_review import H3SegmentChainSampler, H3SegmentReview
 from .sampling.masked_guider import H3MaskedConditioningGuider
 from .sampling.regional_attention import H3RegionalAttentionGuider
 from .sampling.regional_interaction import H3RegionalInteractionGuider
@@ -12,6 +14,7 @@ from .sampling.replay import H3ReplayCapture, H3ReplayProbe
 from .masks.mask_profile import H3MaskProfile
 from .masks.mask_profile_preview import H3MaskProfilePreview
 from .conditioning.reference_blend import H3OmniReferenceBlend
+from .conditioning.embedding_loader import MiniMaxH3EmbeddingLoader
 from .conditioning.prompt_schedule import H3ContinuationPromptSchedule
 from .conditioning.continuation_i2v import H3ContinuationI2VSchedule
 from .conditioning.flf_chain import H3FLFContinuationSchedule
@@ -24,6 +27,12 @@ from .timeline.loop_output import H3LoopOutputTrim
 WEB_DIRECTORY = "./web"
 
 NODE_CLASS_MAPPINGS = {
+    "H3ExperimentsSegmentChainSampler": H3SegmentChainSampler,
+    "H3ExperimentsSegmentReview": H3SegmentReview,
+    "H3ExperimentsFLFClipBatchSampler": H3FLFClipBatchSampler,
+    "H3ExperimentsLoadFLFClipBatch": H3LoadFLFClipBatch,
+    "H3ExperimentsFLFSeamChainSampler": H3FLFSeamChainSampler,
+    "H3ExperimentsLatentBridgeChainSampler": H3LatentBridgeChainSampler,
     "H3ExperimentsSaveBridgeClip": H3SaveBridgeClip,
     "H3ExperimentsLoadBridgeClip": H3LoadBridgeClip,
     "H3ExperimentsPrepareBridge": H3PrepareBridge,
@@ -47,12 +56,19 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsMaskProfile": H3MaskProfile,
     "H3ExperimentsMaskProfilePreview": H3MaskProfilePreview,
     "H3ExperimentsOmniReferenceBlend": H3OmniReferenceBlend,
+    "MiniMaxH3EmbeddingLoader": MiniMaxH3EmbeddingLoader,
     "H3ExperimentsVirtualHeadStart": H3VirtualHeadStart,
     "H3ExperimentsGeneratedTimelineOffset": H3GeneratedTimelineOffset,
     "H3ExperimentsVideoLength": MiniMaxVideoLength,
     "H3ExperimentsLoopOutputTrim": H3LoopOutputTrim,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "H3ExperimentsSegmentChainSampler": "H3 Segment Chain Sampler (Beta)",
+    "H3ExperimentsSegmentReview": "H3 Segment Review (Beta)",
+    "H3ExperimentsFLFClipBatchSampler": "H3 FLF Clip Batch Sampler (Beta)",
+    "H3ExperimentsLoadFLFClipBatch": "H3 Load FLF Clip Batch (Beta)",
+    "H3ExperimentsFLFSeamChainSampler": "H3 FLF Seam Chain Sampler (Beta)",
+    "H3ExperimentsLatentBridgeChainSampler": "H3 Latent Bridge Chain Sampler (Beta)",
     "H3ExperimentsSaveBridgeClip": "H3 Save Bridge Clip (Beta)",
     "H3ExperimentsLoadBridgeClip": "H3 Load Bridge Clip (Beta)",
     "H3ExperimentsPrepareBridge": "H3 Prepare AV Bridge (Beta)",
@@ -76,6 +92,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsMaskProfile": "H3 Mask Profile",
     "H3ExperimentsMaskProfilePreview": "H3 Mask Profile Preview",
     "H3ExperimentsOmniReferenceBlend": "H3 Omni Reference Blend",
+    "MiniMaxH3EmbeddingLoader": "MiniMax H3 Embedding Loader",
     "H3ExperimentsVirtualHeadStart": "H3 Virtual Head Start",
     "H3ExperimentsGeneratedTimelineOffset": "H3 Generated Timeline Forward Offset (Beta)",
     "H3ExperimentsVideoLength": "Minimax Video Length",

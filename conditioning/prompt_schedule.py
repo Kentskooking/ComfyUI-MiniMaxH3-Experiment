@@ -145,13 +145,16 @@ def prepare_prompt_blends(sources, cycles, window, context):
         if schedule.get("frame_chain"):
             entries = []
             inset = schedule.get("endpoint_inset_frames", 0)
+            skip_fourth = schedule.get("skip_every_fourth_image", False)
             for cycle in range(cycles):
                 closing = schedule.get("loop_all", False) and cycle == cycles - 1
                 last = len(schedule["entries"]) - (2 if schedule.get("loop_all") else 1)
                 entry = len(schedule["entries"]) - 1 if closing else min(cycle, last)
                 embedding, metadata = schedule["entries"][entry]
                 start = cycle * (window - context)
-                positions = (start + context - 1 - inset if cycle else 0, start + window - 1 - inset)
+                first_inset = 0 if skip_fourth and (entry + 1) % 4 == 0 else inset
+                last_inset = 0 if skip_fourth and (entry + 2) % 4 == 0 else inset
+                positions = (start + context - 1 - first_inset if cycle else 0, start + window - 1 - last_inset)
                 anchors = [{**anchor, "resolved_frame_index": position}
                            for anchor, position in zip(metadata["minimax_keyframes"], positions)]
                 if cycle and not schedule.get("reanchor_junction", True):

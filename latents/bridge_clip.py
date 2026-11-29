@@ -81,55 +81,60 @@ class H3SaveBridgeClip(io.ComfyNode):
 
     @classmethod
     def execute(cls, video, latent, video_vae, audio_vae, filename_prefix):
-        frames, width, height = clip_geometry(latent)
-        identity = [vae_identity(video_vae, MiniMaxH3VideoVAE), vae_identity(audio_vae, MiniMaxH3AudioVAE)]
-        verify_media(video, (frames, width, height))
-        components = video.get_components()
-        if components.audio is None:
-            raise ValueError("Connect the decoded H3 audio to Create Video to save a joint AV clip.")
-        images = components.images[[0, -1], ..., :3]
-        first_guide, last_guide = guide_latents(video_vae, images)
-        samples, audio = av_streams(latent)
-        tensors = {"video": samples.cpu().contiguous(), "audio": audio.cpu().contiguous(),
-                   "first_guide": first_guide, "last_guide": last_guide,
-                   "endpoints": images.clamp(0, 1).mul(255).round().to(device="cpu", dtype=torch.uint8).contiguous()}
+        return save_bridge_clip(video, latent, video_vae, audio_vae, filename_prefix,
+                                cls.hidden.prompt, cls.hidden.extra_pnginfo)
 
-        prefix = output_path(filename_prefix)
-        root = Path(folder_paths.get_output_directory()).resolve()
-        if ":" in str(prefix.relative_to(root)):
-            raise ValueError("Choose a standard filename under ComfyUI/output.")
-        prefix.parent.mkdir(parents=True, exist_ok=True)
-        target = prefix.with_name(f"{prefix.name}_{uuid4().hex[:12]}.mp4")
-        sidecar = target.with_suffix(CLIP_SUFFIX)
-        metadata = {}
-        if not args.disable_metadata:
-            metadata.update(cls.hidden.extra_pnginfo or {})
-            if cls.hidden.prompt is not None:
-                metadata["prompt"] = cls.hidden.prompt
 
-        with TemporaryDirectory(dir=target.parent) as temporary:
-            staged_video = Path(temporary) / target.name
-            staged_sidecar = Path(temporary) / sidecar.name
-            video.save_to(str(staged_video), format=Types.VideoContainer.MP4,
-                          codec=Types.VideoCodec.H264, metadata=metadata or None)
-            verify_media(InputImpl.VideoFromFile(str(staged_video)), (frames, width, height))
-            save_file(tensors, str(staged_sidecar), metadata={
-                "format": CLIP_FORMAT, "frames": str(frames), "fps": str(int(FPS)),
-                "width": str(width), "height": str(height), "vaes": json.dumps(identity),
-                "mp4_sha256": video_digest(staged_video),
-            })
-            staged_sidecar.rename(sidecar)
-            try:
-                staged_video.rename(target)
-            except OSError:
-                sidecar.unlink(missing_ok=True)
-                raise
-        preview = ui.PreviewVideo([ui.SavedResult(target.name, target.parent.relative_to(root).as_posix(), io.FolderType.output)])
-        saved_clip = {"latent": {"samples": comfy.nested_tensor.NestedTensor((tensors["video"], tensors["audio"]))},
-                      "geometry": (frames, width, height), "video": InputImpl.VideoFromFile(str(target)),
-                      "name": target.name, "vaes": identity, "endpoints": tensors["endpoints"],
-                      "guides": (first_guide, last_guide)}
-        return io.NodeOutput(saved_clip, ui={**preview.as_dict(), "h3_clip": [{"video": str(target), "sidecar": str(sidecar)}]})
+def save_bridge_clip(video, latent, video_vae, audio_vae, filename_prefix, prompt=None, extra_pnginfo=None):
+    frames, width, height = clip_geometry(latent)
+    identity = [vae_identity(video_vae, MiniMaxH3VideoVAE), vae_identity(audio_vae, MiniMaxH3AudioVAE)]
+    verify_media(video, (frames, width, height))
+    components = video.get_components()
+    if components.audio is None:
+        raise ValueError("Connect the decoded H3 audio to Create Video to save a joint AV clip.")
+    images = components.images[[0, -1], ..., :3]
+    first_guide, last_guide = guide_latents(video_vae, images)
+    samples, audio = av_streams(latent)
+    tensors = {"video": samples.cpu().contiguous(), "audio": audio.cpu().contiguous(),
+               "first_guide": first_guide, "last_guide": last_guide,
+               "endpoints": images.clamp(0, 1).mul(255).round().to(device="cpu", dtype=torch.uint8).contiguous()}
+
+    prefix = output_path(filename_prefix)
+    root = Path(folder_paths.get_output_directory()).resolve()
+    if ":" in str(prefix.relative_to(root)):
+        raise ValueError("Choose a standard filename under ComfyUI/output.")
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    target = prefix.with_name(f"{prefix.name}_{uuid4().hex[:12]}.mp4")
+    sidecar = target.with_suffix(CLIP_SUFFIX)
+    metadata = {}
+    if not args.disable_metadata:
+        metadata.update(extra_pnginfo or {})
+        if prompt is not None:
+            metadata["prompt"] = prompt
+
+    with TemporaryDirectory(dir=target.parent) as temporary:
+        staged_video = Path(temporary) / target.name
+        staged_sidecar = Path(temporary) / sidecar.name
+        video.save_to(str(staged_video), format=Types.VideoContainer.MP4,
+                      codec=Types.VideoCodec.H264, metadata=metadata or None)
+        verify_media(InputImpl.VideoFromFile(str(staged_video)), (frames, width, height))
+        save_file(tensors, str(staged_sidecar), metadata={
+            "format": CLIP_FORMAT, "frames": str(frames), "fps": str(int(FPS)),
+            "width": str(width), "height": str(height), "vaes": json.dumps(identity),
+            "mp4_sha256": video_digest(staged_video),
+        })
+        staged_sidecar.rename(sidecar)
+        try:
+            staged_video.rename(target)
+        except OSError:
+            sidecar.unlink(missing_ok=True)
+            raise
+    preview = ui.PreviewVideo([ui.SavedResult(target.name, target.parent.relative_to(root).as_posix(), io.FolderType.output)])
+    saved_clip = {"latent": {"samples": comfy.nested_tensor.NestedTensor((tensors["video"], tensors["audio"]))},
+                  "geometry": (frames, width, height), "video": InputImpl.VideoFromFile(str(target)),
+                  "name": target.name, "vaes": identity, "endpoints": tensors["endpoints"],
+                  "guides": (first_guide, last_guide)}
+    return io.NodeOutput(saved_clip, ui={**preview.as_dict(), "h3_clip": [{"video": str(target), "sidecar": str(sidecar)}]})
 
 
 def resolve_clip_path(value, suffix, default_dir):
