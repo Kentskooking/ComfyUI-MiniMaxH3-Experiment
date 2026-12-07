@@ -18,6 +18,10 @@ entry point. Node schemas and their nearby implementation stay together.
 
 ## Sampling experiments
 
+- `sampling/custom_sigmas.py`: V3 node `H3ExperimentsCustomSigmas` providing
+  preset T2V (`Max Surreal`, `Balanced`, `Safest`) and 1.0-anchored I2V
+  (`Surreal`, `Safe Surreal`) sigma schedules with log-linear step interpolation
+  and matched `(shift_video, shift_audio)` float outputs for `ModelSamplingMiniMaxH3`.
 - `sampling/replay.py`: V3 native-Euler capture and fixed-state prediction/suffix
   replay, with a baseline numerical gate before interventions.
 - `sampling/replay_bundle.py`: output-contained, checksummed safetensors trees

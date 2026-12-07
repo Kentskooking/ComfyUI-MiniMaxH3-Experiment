@@ -2,6 +2,20 @@
 
 [Installation and examples](../README.md)
 
+## H3 Custom Sigmas
+
+**H3 Custom Sigmas** (`H3ExperimentsCustomSigmas`, under **MiniMax H3 Experiments / sampling**)
+provides five curated 20-step MiniMax H3 sigma schedules with log-linear step
+interpolation (`steps`) and matched `shift_video` / `shift_audio` float outputs
+that wire directly into `ModelSamplingMiniMaxH3` so H3's video-to-audio shift
+conversion stays aligned with the chosen curve:
+
+- **T2V - Max Surreal (shift 6, denoise 0.75)** (`shift_video = 6.0`, `shift_audio = 3.0`)
+- **T2V - Balanced (shift 7, denoise 0.80)** (`shift_video = 7.0`, `shift_audio = 3.0`)
+- **T2V - Safest (shift 8, denoise 0.85)** (`shift_video = 8.0`, `shift_audio = 3.0`)
+- **I2V - Surreal (shift 7, 1.0 anchor)** (`shift_video = 7.0`, `shift_audio = 3.0`)
+- **I2V - Safe Surreal (shift 8, 1.0 anchor)** (`shift_video = 8.0`, `shift_audio = 3.0`)
+
 ## H3 Segment Chain Sampler and H3 Segment Review (Beta)
 
 The sampler generates separate image-pair sources and latent bridges. It outputs
