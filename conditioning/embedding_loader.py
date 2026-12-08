@@ -174,14 +174,16 @@ class MiniMaxH3PostQwenEmbeddingLoader(io.ComfyNode):
                 io.Combo.Input("embedding_name", options=_list_embeddings(_POST_QWEN_KEY),
                                tooltip="A MiniMax H3 post-Qwen embedding in safetensors format containing qwen3vl_32b_post vectors."),
                 io.Float.Input("weight", default=1.0, min=-10.0, max=10.0, step=0.05,
-                               tooltip="Scales the learned residual around chan_mean when present (0 disables, 1 uses exact trained vectors, >1 amplifies)."),
+                               tooltip="Scales the learned residual around chan_mean when present (0 disables, 1 uses exact trained vectors, negative flips residual polarity)."),
+                io.Float.Input("strength", default=1.0, min=0.0, max=10.0, step=0.01, optional=True,
+                               tooltip="Scales the final appended post-Qwen token rows before H3's token refiner (0 disables, 1 uses full amplitude, <1 reduces residual dominance smoothly)."),
             ],
             outputs=[io.Conditioning.Output()],
         )
 
     @classmethod
-    def execute(cls, conditioning, embedding_name, weight=1.0) -> io.NodeOutput:
-        if weight == 0.0:
+    def execute(cls, conditioning, embedding_name, weight=1.0, strength=1.0) -> io.NodeOutput:
+        if weight == 0.0 or strength == 0.0:
             return io.NodeOutput(conditioning)
         if not embedding_name.lower().endswith(".safetensors"):
             raise ValueError("Choose a MiniMax H3 post-Qwen embedding in safetensors format.")
@@ -204,6 +206,8 @@ class MiniMaxH3PostQwenEmbeddingLoader(io.ComfyNode):
                 rows = mean + float(weight) * (rows.float() - mean)
             else:
                 rows = rows.float() * float(weight)
+        if strength != 1.0:
+            rows = rows.float() * float(strength)
 
         added = rows.shape[0]
         updated = []
