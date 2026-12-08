@@ -54,3 +54,43 @@ Possible later experiment: capture intermediate noisy states at matching
 denoising steps/sigmas, mix them, and resume sampling. Saving every state costs
 more storage and needs sampler/sigma metadata; it does not automatically save
 all attention activations or make the model's calculations reusable.
+
+## First-Last-Frame Restyled Motion Transfer (and Chained Style-Morphing Video)
+
+Requested 2026-11-28. Record only; do not build dedicated nodes/chaining yet.
+
+Inspired by Wan's "restyle first frame" motion transfer (restyle frame 0 externally
+with Nano Banana / depth / image-edit, then transfer that look onto the source
+video's motion), extended to **both first and last frames** so style/character
+transforms continuously along the underlying motion:
+
+1. **Single-segment prototype (already testable with current RF-Inversion nodes):**
+   - Invert the unstyled base motion video on base non-turbo **`minimax_h3_fl2va`**
+     with `H3EncodeAVLatent` -> `H3RFInvertSampler` (`z_1` + `anchor_latent`).
+   - Restyle Frame 0 (Style/Character A) and the final frame (Style/Character B)
+     externally.
+   - Run `H3RFEditSampler` conditioned on **`MiniMaxH3ImageToVideo`** with both
+     restyled `first_frame` and `last_frame` connected, using `eta` + `eta_end`
+     (early steps only, e.g. `0.0 -> 0.30`) so early denoising locks the source
+     video's motion/camera while FL2VA's native start/end anchors morph Style A
+     into Style B across the clip.
+2. **Guided attention / smooth-transition follow-ups (if stock FL2VA snaps abruptly
+   or source colors bleed through `anchor_latent`):**
+   - **Temporal keyframe attention ramp:** Apply per-frame attention logit bias
+     across `cond_0` (first-frame tokens) vs. `cond_1` (last-frame tokens) inside
+     DiT self-attention (extending the `regional_attention.py` hook pattern) so
+     target frames smoothly shift influence from Style A -> Style B on a
+     controllable curve rather than snapping mid-clip.
+   - **Structure-only / low-color-bleed guidance:** Optionally pair RF-Inversion
+     with **MiniMax H3 Fun ControlNet** (depth/canny of the source motion clip) or
+     frequency/channel-filtered `eta` guidance if raw VAE `anchor_latent` pulls too
+     much of the unstyled video's original colors back in.
+3. **Continuous multi-segment chaining:**
+   - Slice a long base motion video into consecutive `17k + 5` windows sharing
+     boundary keyframes (`K_0 -> K_1`, `K_1 -> K_2`, `K_2 -> K_3`, ...), each
+     boundary restyled to a new style/character.
+   - Invert each base motion window and run FLF restyled motion transfer per
+     window, optionally combining with the pack's existing continuation/seam
+     refinement (`sampling/seam_refinement.py` / `sampling/clip_chain.py`) so the
+     underlying motion stays seamless while styles and characters transform
+     continuously across the full video.
