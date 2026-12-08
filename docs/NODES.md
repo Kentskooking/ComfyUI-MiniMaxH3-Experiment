@@ -16,6 +16,36 @@ conversion stays aligned with the chosen curve:
 - **I2V - Surreal (shift 7, 1.0 anchor)** (`shift_video = 7.0`, `shift_audio = 3.0`)
 - **I2V - Safe Surreal (shift 8, 1.0 anchor)** (`shift_video = 8.0`, `shift_audio = 3.0`)
 
+## H3 Rectified Flow Inversion and Motion Transfer (Beta)
+
+Five nodes under **MiniMax H3 Experiments / rf_inversion** implement Rectified Flow
+ODE inversion, trajectory-guided motion transfer / editing, and hyperspherical AV
+latent mixing on **base (non-turbo) MiniMax H3** checkpoints:
+
+- **H3 Encode AV Latent (Beta)** (`H3ExperimentsEncodeAVLatent`): snaps any input
+  video (phone clip or render) to H3's `17k + 5` frame grid and `/32` canvas,
+  encodes video + optional audio (handling mono resampling and silent VHS clips
+  cleanly), and outputs a native joint AV `LATENT` plus matched `width`/`height`/`frames`.
+- **H3 RF Inversion Sigmas (Beta)** (`H3ExperimentsRFInversionSigmas`): builds a
+  strictly decreasing sigma schedule (`model`, `shifted`, `cosine`, or `linear`)
+  ending at `0.0`. `model` (H3's native `shift=12` schedule) gives the best motion
+  inversion and transfer fidelity because H3's motion curvature lives in
+  `sigma ∈ [0.85, 1.0]`.
+- **H3 RF Invert Sampler (Beta)** (`H3ExperimentsRFInvertSampler`): runs reverse
+  Rectified Flow ODE (`fireflow`, `euler`, or `heun`) from `0 -> max_sigma` with
+  optional RF-Inversion Gaussian controller (`gamma`, `audio_gamma`) and exact
+  `ModelSamplingAV` carried-audio scaling. Outputs `inverted_latent` (`z_1`),
+  `anchor_latent` (`x_0`), and diagnostic mean/std `stats`.
+- **H3 RF Edit / Motion Transfer Sampler (Beta)** (`H3ExperimentsRFEditSampler`):
+  runs forward ODE (`max_sigma -> 0`) from `inverted_latent` with target Ref2VA or
+  FL2VA conditioning, configurable trajectory guidance (`eta`, `eta_start`,
+  `eta_end`, `eta_curve`), independent audio controls (`audio_mode`: `fresh_noise` /
+  `keep_inverted` / `blend_noise`, `audio_eta`), and optional `video_noise_jitter`.
+- **H3 AV Latent Mix / SLERP (Beta)** (`H3ExperimentsAVLatentMix`): blends two
+  matching H3 AV latents via variance-preserving `slerp`, `norm_lerp`, or `lerp`,
+  with separate video/audio ratios and optional temporal curves (`constant`,
+  `linear`, `ease_in_out`, `sine`).
+
 ## H3 Segment Chain Sampler and H3 Segment Review (Beta)
 
 The sampler generates separate image-pair sources and latent bridges. It outputs

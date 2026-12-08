@@ -49,6 +49,28 @@ canvas is 1024 x 1024, 124 frames. No reference audio is connected.
 - `MiniMax_H3_Omni_Video_Blend_NVFP4_8step-reference-curve.json` starts at 0.5
   context with a reference sine curve from A to B and back to A over one cycle.
 
+## Rectified Flow inversion and motion transfer
+
+- `MiniMax_H3_RF_Inversion_Motion_Transfer.json` inverts an arbitrary source clip
+  (e.g. a phone video) into H3's native noise space via FireFlow (`gamma=0.0`,
+  native `schedule=model` at `shift=12`), then runs forward trajectory-guided
+  denoising (`eta=0.65`, `eta_end=0.45`, `cosine_decay`) conditioned on a Target
+  Appearance clip in Ref2VA. Uses a base non-turbo checkpoint
+  (`minimax_h3_ref2va_pruned_nvfp4.safetensors`), 28 steps, and auto-aspect
+  encoding (`width=640, height=0`).
+- `MiniMax_H3_RF_Inversion_Two_Video_Mix.json` inverts two matching clips into
+  `z_1(A)` and `z_1(B)`, blends them via variance-preserving SLERP (constant or
+  temporal curve), and forward-denoises with Ref2VA dual grounding.
+- `MiniMax_H3_RF_Inversion_FLF_Restyle.json` inverts a base motion video on base
+  `minimax_h3_fl2va_pruned_int8_convrot.safetensors` (`gamma=0.25`, `schedule=model`)
+  and transfers its motion onto a restyled First Frame (plus an optional restyled
+  Last Frame for continuous Style A -> Style B morphing) with lighter `eta=0.45`,
+  `eta_end=0.30` and empty default prompts.
+- `MiniMax_H3_FLF_Fun_ControlNet_Restyle.json` runs 1-pass FL2VA First-Frame (+
+  optional Last-Frame) restyling driven by `MiniMax-H3-Fun-Controlnet-Union`
+  (`minimax_h3_fun_controlnet_union_pruned_int8_convrot.safetensors`) with
+  Depth Anything V2 preprocessing and the 8-step FL2V Turbo LoRA.
+
 Reference-time curves change the supplied reference tensor along time. They do
 not guarantee that generated events occur at the same times. Neither example
 performs semantic token alignment or motion matching between input clips.

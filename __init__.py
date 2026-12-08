@@ -12,6 +12,13 @@ from .sampling.custom_sigmas import H3CustomSigmas
 from .sampling.modality_lora import H3ModalityLoRA
 from .sampling.selective_lora import H3SelectiveLoRA
 from .sampling.replay import H3ReplayCapture, H3ReplayProbe
+from .sampling.rf_inversion import (
+    H3AVLatentMix,
+    H3EncodeAVLatent,
+    H3RFEditSampler,
+    H3RFInversionSigmas,
+    H3RFInvertSampler,
+)
 from .masks.mask_profile import H3MaskProfile
 from .masks.mask_profile_preview import H3MaskProfilePreview
 from .conditioning.reference_blend import H3OmniReferenceBlend
@@ -42,6 +49,11 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsPrepareAVSeamRefinement": H3PrepareAVSeamRefinement,
     "H3ExperimentsReplayCapture": H3ReplayCapture,
     "H3ExperimentsReplayProbe": H3ReplayProbe,
+    "H3ExperimentsEncodeAVLatent": H3EncodeAVLatent,
+    "H3ExperimentsRFInversionSigmas": H3RFInversionSigmas,
+    "H3ExperimentsRFInvertSampler": H3RFInvertSampler,
+    "H3ExperimentsRFEditSampler": H3RFEditSampler,
+    "H3ExperimentsAVLatentMix": H3AVLatentMix,
     "H3ExperimentsCustomSigmas": H3CustomSigmas,
     "H3ExperimentsModalityLoRA": H3ModalityLoRA,
     "H3ExperimentsSelectiveLoRA": H3SelectiveLoRA,
@@ -80,6 +92,11 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsPrepareAVSeamRefinement": "H3 Prepare AV Seam Refinement (Beta)",
     "H3ExperimentsReplayCapture": "H3 Replay Capture (Beta)",
     "H3ExperimentsReplayProbe": "H3 Replay Probe (Beta)",
+    "H3ExperimentsEncodeAVLatent": "H3 Encode AV Latent (Beta)",
+    "H3ExperimentsRFInversionSigmas": "H3 RF Inversion Sigmas (Beta)",
+    "H3ExperimentsRFInvertSampler": "H3 RF Invert Sampler (Beta)",
+    "H3ExperimentsRFEditSampler": "H3 RF Edit / Motion Transfer Sampler (Beta)",
+    "H3ExperimentsAVLatentMix": "H3 AV Latent Mix / SLERP (Beta)",
     "H3ExperimentsCustomSigmas": "H3 Custom Sigmas",
     "H3ExperimentsModalityLoRA": "H3 Modality LoRA (Beta)",
     "H3ExperimentsSelectiveLoRA": "H3 Selective LoRA (Beta)",

@@ -24,6 +24,12 @@ entry point. Node schemas and their nearby implementation stay together.
   and matched `(shift_video, shift_audio)` float outputs for `ModelSamplingMiniMaxH3`.
 - `sampling/replay.py`: V3 native-Euler capture and fixed-state prediction/suffix
   replay, with a baseline numerical gate before interventions.
+- `sampling/rf_inversion.py`: Rectified Flow ODE inversion (`H3RFInvertSampler`),
+  controlled forward editing / motion transfer (`H3RFEditSampler`), symmetric/shifted
+  sigma schedules (`H3RFInversionSigmas`), arbitrary-video AV encoding (`H3EncodeAVLatent`),
+  and hyperspherical AV latent mixing (`H3AVLatentMix`). Runs inside `CFGGuider.sample()`
+  with H3's carried-audio `ModelSamplingAV` transform preserved across full and partial
+  inversion (`euler`, `fireflow`, `heun`) and independent video/audio `gamma`/`eta` controls.
 - `sampling/replay_bundle.py`: output-contained, checksummed safetensors trees
   for AV latents, original conditioning and sampler state. No pickle or model
   object deserialization.

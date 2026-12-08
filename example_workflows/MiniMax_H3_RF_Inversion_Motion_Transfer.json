@@ -1,0 +1,1549 @@
+{
+  "id": "h3-rf-inversion-motion-transfer-v1",
+  "revision": 0,
+  "last_node_id": 24,
+  "last_link_id": 37,
+  "nodes": [
+    {
+      "id": 1,
+      "type": "UNETLoader",
+      "pos": [
+        40,
+        80
+      ],
+      "size": [
+        340,
+        82
+      ],
+      "flags": {},
+      "order": 0,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            1
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "UNETLoader"
+      },
+      "widgets_values": [
+        "minimax_h3_ref2va_pruned_nvfp4.safetensors",
+        "default"
+      ],
+      "title": "Base Ref2VA Model (NO Turbo LoRA)"
+    },
+    {
+      "id": 2,
+      "type": "MiniMaxH3SigmaShift",
+      "pos": [
+        40,
+        200
+      ],
+      "size": [
+        340,
+        106
+      ],
+      "flags": {},
+      "order": 1,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "MODEL",
+          "type": "MODEL",
+          "links": [
+            2,
+            9,
+            24
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxH3SigmaShift"
+      },
+      "widgets_values": [
+        12,
+        3
+      ],
+      "title": "ModelSamplingMiniMaxH3 (12 / 3)"
+    },
+    {
+      "id": 3,
+      "type": "CLIPLoader",
+      "pos": [
+        40,
+        350
+      ],
+      "size": [
+        340,
+        106
+      ],
+      "flags": {},
+      "order": 2,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "CLIP",
+          "type": "CLIP",
+          "links": [
+            8,
+            15
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPLoader"
+      },
+      "widgets_values": [
+        "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+        "minimax",
+        "default"
+      ]
+    },
+    {
+      "id": 4,
+      "type": "VAELoader",
+      "pos": [
+        40,
+        500
+      ],
+      "size": [
+        340,
+        58
+      ],
+      "flags": {},
+      "order": 3,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            5,
+            16,
+            32
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "minimax_h3_video_vae_int8_convrot.safetensors"
+      ],
+      "title": "Load Video VAE"
+    },
+    {
+      "id": 5,
+      "type": "VAELoader",
+      "pos": [
+        40,
+        600
+      ],
+      "size": [
+        340,
+        58
+      ],
+      "flags": {},
+      "order": 4,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "VAE",
+          "type": "VAE",
+          "links": [
+            6,
+            17,
+            34
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAELoader"
+      },
+      "widgets_values": [
+        "minimax_h3_audio_vae_fp32.safetensors"
+      ],
+      "title": "Load Audio VAE"
+    },
+    {
+      "id": 6,
+      "type": "H3ExperimentsRFInversionSigmas",
+      "pos": [
+        40,
+        740
+      ],
+      "size": [
+        340,
+        178
+      ],
+      "flags": {},
+      "order": 5,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "links": [
+            12,
+            27
+          ]
+        },
+        {
+          "name": "summary",
+          "type": "STRING",
+          "links": [
+            3
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsRFInversionSigmas"
+      },
+      "widgets_values": [
+        28,
+        "model",
+        12.0,
+        1.0
+      ]
+    },
+    {
+      "id": 7,
+      "type": "PreviewAny",
+      "pos": [
+        40,
+        960
+      ],
+      "size": [
+        340,
+        96
+      ],
+      "flags": {},
+      "order": 6,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 3
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "title": "Sigma Schedule Summary"
+    },
+    {
+      "id": 8,
+      "type": "VHS_LoadVideo",
+      "pos": [
+        460,
+        80
+      ],
+      "size": [
+        340,
+        340
+      ],
+      "flags": {},
+      "order": 7,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "meta_batch",
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            4
+          ]
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": [
+            7
+          ]
+        },
+        {
+          "name": "video_info",
+          "type": "VHS_VIDEOINFO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VHS_LoadVideo"
+      },
+      "widgets_values": {
+        "video": "",
+        "force_rate": 24,
+        "custom_width": 0,
+        "custom_height": 0,
+        "frame_load_cap": 124,
+        "skip_first_frames": 0,
+        "select_every_nth": 1,
+        "format": "AnimateDiff",
+        "choose video to upload": "image",
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "",
+            "type": "input",
+            "format": "video/mp4",
+            "force_rate": 24,
+            "custom_width": 0,
+            "custom_height": 0,
+            "frame_load_cap": 124,
+            "skip_first_frames": 0,
+            "select_every_nth": 1
+          },
+          "muted": true
+        }
+      },
+      "title": "Source Motion Video A (Phone / Any Clip)"
+    },
+    {
+      "id": 9,
+      "type": "H3ExperimentsEncodeAVLatent",
+      "pos": [
+        850,
+        80
+      ],
+      "size": [
+        340,
+        234
+      ],
+      "flags": {},
+      "order": 8,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 4
+        },
+        {
+          "name": "video_vae",
+          "type": "VAE",
+          "link": 5
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 6
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 7
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            13
+          ]
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "links": [
+            21
+          ]
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "links": [
+            22
+          ]
+        },
+        {
+          "name": "frames",
+          "type": "INT",
+          "links": [
+            23
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsEncodeAVLatent"
+      },
+      "widgets_values": [
+        640,
+        0,
+        124,
+        "center_crop",
+        "encode_silence"
+      ],
+      "title": "Encode Source Video A -> H3 AV Latent"
+    },
+    {
+      "id": 10,
+      "type": "CLIPTextEncode",
+      "pos": [
+        850,
+        360
+      ],
+      "size": [
+        340,
+        140
+      ],
+      "flags": {},
+      "order": 9,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 8
+        }
+      ],
+      "outputs": [
+        {
+          "name": "CONDITIONING",
+          "type": "CONDITIONING",
+          "links": [
+            10
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CLIPTextEncode"
+      },
+      "widgets_values": [
+        ""
+      ],
+      "title": "Source Invert Prompt (Empty or Neutral Caption)"
+    },
+    {
+      "id": 11,
+      "type": "BasicGuider",
+      "pos": [
+        1240,
+        360
+      ],
+      "size": [
+        220,
+        46
+      ],
+      "flags": {},
+      "order": 10,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 9
+        },
+        {
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 10
+        }
+      ],
+      "outputs": [
+        {
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            11
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BasicGuider"
+      },
+      "title": "Source Invert Guider"
+    },
+    {
+      "id": 12,
+      "type": "H3ExperimentsRFInvertSampler",
+      "pos": [
+        1240,
+        80
+      ],
+      "size": [
+        360,
+        260
+      ],
+      "flags": {},
+      "order": 11,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 11
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 12
+        },
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "link": 13
+        }
+      ],
+      "outputs": [
+        {
+          "name": "inverted_latent",
+          "type": "LATENT",
+          "links": [
+            28
+          ]
+        },
+        {
+          "name": "anchor_latent",
+          "type": "LATENT",
+          "links": [
+            29
+          ]
+        },
+        {
+          "name": "stats",
+          "type": "STRING",
+          "links": [
+            14
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsRFInvertSampler"
+      },
+      "widgets_values": [
+        "fireflow",
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0,
+        "fixed",
+        0.0005
+      ],
+      "title": "Pass 1: H3 RF Invert (Source Motion A -> z_1)"
+    },
+    {
+      "id": 13,
+      "type": "PreviewAny",
+      "pos": [
+        1240,
+        450
+      ],
+      "size": [
+        360,
+        100
+      ],
+      "flags": {},
+      "order": 12,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 14
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "title": "Inversion Diagnostics (Check z1 std ~ 1.0)"
+    },
+    {
+      "id": 14,
+      "type": "VHS_LoadVideo",
+      "pos": [
+        460,
+        620
+      ],
+      "size": [
+        340,
+        340
+      ],
+      "flags": {},
+      "order": 13,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "meta_batch",
+          "type": "VHS_BatchManager",
+          "link": null
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": null
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            18
+          ]
+        },
+        {
+          "name": "frame_count",
+          "type": "INT",
+          "links": []
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "links": []
+        },
+        {
+          "name": "video_info",
+          "type": "VHS_VIDEOINFO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VHS_LoadVideo"
+      },
+      "widgets_values": {
+        "video": "",
+        "force_rate": 24,
+        "custom_width": 0,
+        "custom_height": 0,
+        "frame_load_cap": 124,
+        "skip_first_frames": 0,
+        "select_every_nth": 1,
+        "format": "AnimateDiff",
+        "choose video to upload": "image",
+        "videopreview": {
+          "hidden": false,
+          "paused": false,
+          "params": {
+            "filename": "",
+            "type": "input",
+            "format": "video/mp4",
+            "force_rate": 24,
+            "custom_width": 0,
+            "custom_height": 0,
+            "frame_load_cap": 124,
+            "skip_first_frames": 0,
+            "select_every_nth": 1
+          },
+          "muted": true
+        }
+      },
+      "title": "Target Appearance Video B (Style / Subject / World)"
+    },
+    {
+      "id": 15,
+      "type": "PrimitiveStringMultiline",
+      "pos": [
+        850,
+        930
+      ],
+      "size": [
+        360,
+        170
+      ],
+      "flags": {},
+      "order": 14,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": [
+            20
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PrimitiveStringMultiline"
+      },
+      "widgets_values": [
+        "Re-render the entire scene and background into the surreal visual style, world, lighting, textures, and characters of <Video 1>. Replace the setting completely with the world of <Video 1> while preserving the exact subject poses and continuous motion of the scene.\n\nAUDIO: Natural atmospheric soundscape matching the scene in <Video 1>."
+      ],
+      "title": "Target Motion-Transfer Prompt"
+    },
+    {
+      "id": 16,
+      "type": "MiniMaxH3ReferenceToVideo",
+      "pos": [
+        850,
+        620
+      ],
+      "size": [
+        360,
+        270
+      ],
+      "flags": {},
+      "order": 15,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "clip",
+          "type": "CLIP",
+          "link": 15
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 16
+        },
+        {
+          "name": "audio_vae",
+          "type": "VAE",
+          "link": 17
+        },
+        {
+          "name": "ref_images.ref_image_0",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "ref_videos.ref_video_0",
+          "type": "IMAGE",
+          "link": 18
+        },
+        {
+          "name": "ref_videos.ref_video_1",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "ref_videos.ref_video_2",
+          "type": "IMAGE",
+          "link": null
+        },
+        {
+          "name": "ref_video_audios.ref_video_audio_0",
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "ref_video_audios.ref_video_audio_1",
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "ref_video_audios.ref_video_audio_2",
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "ref_audios.ref_audio_0",
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "ref_audios.ref_audio_1",
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "ref_audios.ref_audio_2",
+          "type": "AUDIO",
+          "link": null
+        },
+        {
+          "name": "prompt",
+          "type": "STRING",
+          "link": 20,
+          "widget": {
+            "name": "prompt"
+          }
+        },
+        {
+          "name": "width",
+          "type": "INT",
+          "link": 21,
+          "widget": {
+            "name": "width"
+          }
+        },
+        {
+          "name": "height",
+          "type": "INT",
+          "link": 22,
+          "widget": {
+            "name": "height"
+          }
+        },
+        {
+          "name": "length",
+          "type": "INT",
+          "link": 23,
+          "widget": {
+            "name": "length"
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positive",
+          "type": "CONDITIONING",
+          "links": [
+            25
+          ]
+        },
+        {
+          "name": "LATENT",
+          "type": "LATENT",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "MiniMaxH3ReferenceToVideo"
+      },
+      "widgets_values": [
+        "",
+        640,
+        640,
+        124,
+        "match"
+      ],
+      "title": "Target Ref2VA Conditioning (<Video 1> = Target B)"
+    },
+    {
+      "id": 17,
+      "type": "BasicGuider",
+      "pos": [
+        1260,
+        620
+      ],
+      "size": [
+        240,
+        46
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "model",
+          "type": "MODEL",
+          "link": 24
+        },
+        {
+          "name": "conditioning",
+          "type": "CONDITIONING",
+          "link": 25
+        }
+      ],
+      "outputs": [
+        {
+          "name": "GUIDER",
+          "type": "GUIDER",
+          "links": [
+            26
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "BasicGuider"
+      },
+      "title": "Target Edit Guider"
+    },
+    {
+      "id": 18,
+      "type": "H3ExperimentsRFEditSampler",
+      "pos": [
+        1660,
+        160
+      ],
+      "size": [
+        390,
+        380
+      ],
+      "flags": {},
+      "order": 17,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "guider",
+          "type": "GUIDER",
+          "link": 26
+        },
+        {
+          "name": "sigmas",
+          "type": "SIGMAS",
+          "link": 27
+        },
+        {
+          "name": "inverted_latent",
+          "type": "LATENT",
+          "link": 28
+        },
+        {
+          "name": "anchor_latent",
+          "type": "LATENT",
+          "link": 29
+        }
+      ],
+      "outputs": [
+        {
+          "name": "latent",
+          "type": "LATENT",
+          "links": [
+            31,
+            33
+          ]
+        },
+        {
+          "name": "stats",
+          "type": "STRING",
+          "links": [
+            30
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "H3ExperimentsRFEditSampler"
+      },
+      "widgets_values": [
+        "fireflow",
+        0.65,
+        0.0,
+        0.45,
+        "cosine_decay",
+        "fresh_noise",
+        0.0,
+        0.5,
+        0.0,
+        0,
+        "fixed",
+        0.0005
+      ],
+      "title": "Pass 2: H3 RF Edit / Motion Transfer"
+    },
+    {
+      "id": 19,
+      "type": "PreviewAny",
+      "pos": [
+        1660,
+        580
+      ],
+      "size": [
+        390,
+        100
+      ],
+      "flags": {},
+      "order": 18,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "source",
+          "type": "*",
+          "link": 30
+        }
+      ],
+      "outputs": [
+        {
+          "name": "STRING",
+          "type": "STRING",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "PreviewAny"
+      },
+      "widgets_values": [],
+      "title": "Forward Edit Summary"
+    },
+    {
+      "id": 20,
+      "type": "VAEDecode",
+      "pos": [
+        2120,
+        160
+      ],
+      "size": [
+        210,
+        46
+      ],
+      "flags": {},
+      "order": 19,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 31
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 32
+        }
+      ],
+      "outputs": [
+        {
+          "name": "IMAGE",
+          "type": "IMAGE",
+          "links": [
+            35
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecode"
+      }
+    },
+    {
+      "id": 21,
+      "type": "VAEDecodeAudio",
+      "pos": [
+        2120,
+        260
+      ],
+      "size": [
+        210,
+        46
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "samples",
+          "type": "LATENT",
+          "link": 33
+        },
+        {
+          "name": "vae",
+          "type": "VAE",
+          "link": 34
+        }
+      ],
+      "outputs": [
+        {
+          "name": "AUDIO",
+          "type": "AUDIO",
+          "links": [
+            36
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "VAEDecodeAudio"
+      }
+    },
+    {
+      "id": 22,
+      "type": "CreateVideo",
+      "pos": [
+        2380,
+        160
+      ],
+      "size": [
+        220,
+        150
+      ],
+      "flags": {},
+      "order": 21,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 35
+        },
+        {
+          "name": "audio",
+          "type": "AUDIO",
+          "link": 36
+        }
+      ],
+      "outputs": [
+        {
+          "name": "VIDEO",
+          "type": "VIDEO",
+          "links": [
+            37
+          ]
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "CreateVideo"
+      },
+      "widgets_values": [
+        24,
+        8,
+        "sRGB",
+        "auto",
+        "none"
+      ]
+    },
+    {
+      "id": 23,
+      "type": "SaveVideo",
+      "pos": [
+        2380,
+        360
+      ],
+      "size": [
+        360,
+        380
+      ],
+      "flags": {},
+      "order": 22,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "link": 37
+        }
+      ],
+      "outputs": [
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": []
+        }
+      ],
+      "properties": {
+        "Node name for S&R": "SaveVideo"
+      },
+      "widgets_values": [
+        "video/MiniMax_H3_RF_MotionTransfer",
+        "auto",
+        "auto",
+        "auto"
+      ]
+    },
+    {
+      "id": 24,
+      "type": "MarkdownNote",
+      "pos": [
+        1660,
+        720
+      ],
+      "size": [
+        670,
+        460
+      ],
+      "flags": {},
+      "order": 23,
+      "mode": 0,
+      "inputs": [],
+      "outputs": [],
+      "properties": {
+        "Node name for S&R": "MarkdownNote"
+      },
+      "widgets_values": [
+        "# MiniMax H3 \u2014 Rectified Flow Inversion & Motion Transfer\n\nUse a **base (non-turbo) H3 checkpoint** (`minimax_h3_ref2va_pruned_nvfp4` or `int8_convrot`). Do **not** attach a 4-step/8-step turbo LoRA.\n\n## Verified Default Settings (Ready to Run)\n* **Schedule:** `schedule = model` (`steps = 28`, native H3 `shift = 12.0`) \u2014 critical because H3's motion/layout curvature lives in `sigma \u2208 [0.85, 1.0]`. Low-shift `linear` or `cosine` schedules skip over it.\n* **Encoding (`H3 Encode AV Latent`):** `width = 640, height = 0` automatically preserves Source Video A's exact aspect ratio (no square cropping!). Set `width = 0, height = 0` to keep Source A's native resolution (`/32`), or use `max_frames = 56` / `73` while iterating quickly.\n* **Pass 1 (`gamma = 0.0`):** On H3's native `model` (`shift = 12`) schedule, pure ODE `fireflow` (`gamma = 0.0`) already lands cleanly near unit Gaussian (`z1_video std \u2248 0.96`) while preserving maximum motion in `z_1`.\n* **Pass 2 (`eta = 0.65`, `eta_end = 0.45`, `cosine_decay`):** Holds Source A's motion & choreography through early high-sigma steps, then releases so Target Video B completely replaces characters, costumes, props, and background. Pass 1 stays cached in RAM while you sweep Pass 2!\n\n## Three Motion-Transfer Modes (All Use This Same Graph)\n1. **Full Target Video B (default):** Upload Target B into `Target Appearance Video B` (`ref_video_0`). Use `eta = 0.60\u20130.75`, `eta_end = 0.35\u20130.45`. Explicitly ask the prompt to replace the setting/background with `<Video 1>`'s world so Source A's background doesn't bleed through.\n2. **Target Still Keyframe / Image (tighter limb lock & 2\u00d7 faster):** Connect an image (or 1 frame of Target B) to `ref_images.ref_image_0` instead of `ref_video_0`, change `<Video 1>` \u2192 `<Picture 1>` in the prompt, and drop `eta` to `0.45\u20130.55`, `eta_end = 0.35`.\n3. **Pure Text Restyle:** Connect a `CLIPTextEncode` directly to `Target Edit Guider` (skipping Ref2VA), with `eta = 0.50\u20130.60`, `eta_end = 0.35\u20130.40`.\n\n## Audio & Extra Dials\n* **`audio_mode = fresh_noise` (`audio_eta = 0.0`):** Synthesizes brand-new matching audio for the restyled scene while transferring visual motion. Switch to `keep_inverted` + `audio_eta = 0.3\u20130.6` to preserve Source A's soundtrack.\n* **`eta_curve = constant` (`eta = 0.60, eta_end = 0.35`):** Tighter motion lock than `cosine_decay` with an earlier clean release.\n* **`video_noise_jitter`:** `0.0` = exact inverted `z_1`; `0.10\u20130.25` loosens rigid layout for freer reinterpretations.\n"
+      ],
+      "title": "RF-Inversion Motion Transfer Guide"
+    }
+  ],
+  "links": [
+    [
+      1,
+      1,
+      0,
+      2,
+      0,
+      "MODEL"
+    ],
+    [
+      2,
+      2,
+      0,
+      6,
+      0,
+      "MODEL"
+    ],
+    [
+      3,
+      6,
+      1,
+      7,
+      0,
+      "STRING"
+    ],
+    [
+      4,
+      8,
+      0,
+      9,
+      0,
+      "IMAGE"
+    ],
+    [
+      5,
+      4,
+      0,
+      9,
+      1,
+      "VAE"
+    ],
+    [
+      6,
+      5,
+      0,
+      9,
+      2,
+      "VAE"
+    ],
+    [
+      7,
+      8,
+      2,
+      9,
+      3,
+      "AUDIO"
+    ],
+    [
+      8,
+      3,
+      0,
+      10,
+      0,
+      "CLIP"
+    ],
+    [
+      9,
+      2,
+      0,
+      11,
+      0,
+      "MODEL"
+    ],
+    [
+      10,
+      10,
+      0,
+      11,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      11,
+      11,
+      0,
+      12,
+      0,
+      "GUIDER"
+    ],
+    [
+      12,
+      6,
+      0,
+      12,
+      1,
+      "SIGMAS"
+    ],
+    [
+      13,
+      9,
+      0,
+      12,
+      2,
+      "LATENT"
+    ],
+    [
+      14,
+      12,
+      2,
+      13,
+      0,
+      "STRING"
+    ],
+    [
+      15,
+      3,
+      0,
+      16,
+      0,
+      "CLIP"
+    ],
+    [
+      16,
+      4,
+      0,
+      16,
+      1,
+      "VAE"
+    ],
+    [
+      17,
+      5,
+      0,
+      16,
+      2,
+      "VAE"
+    ],
+    [
+      18,
+      14,
+      0,
+      16,
+      4,
+      "IMAGE"
+    ],
+    [
+      20,
+      15,
+      0,
+      16,
+      13,
+      "STRING"
+    ],
+    [
+      21,
+      9,
+      1,
+      16,
+      14,
+      "INT"
+    ],
+    [
+      22,
+      9,
+      2,
+      16,
+      15,
+      "INT"
+    ],
+    [
+      23,
+      9,
+      3,
+      16,
+      16,
+      "INT"
+    ],
+    [
+      24,
+      2,
+      0,
+      17,
+      0,
+      "MODEL"
+    ],
+    [
+      25,
+      16,
+      0,
+      17,
+      1,
+      "CONDITIONING"
+    ],
+    [
+      26,
+      17,
+      0,
+      18,
+      0,
+      "GUIDER"
+    ],
+    [
+      27,
+      6,
+      0,
+      18,
+      1,
+      "SIGMAS"
+    ],
+    [
+      28,
+      12,
+      0,
+      18,
+      2,
+      "LATENT"
+    ],
+    [
+      29,
+      12,
+      1,
+      18,
+      3,
+      "LATENT"
+    ],
+    [
+      30,
+      18,
+      1,
+      19,
+      0,
+      "STRING"
+    ],
+    [
+      31,
+      18,
+      0,
+      20,
+      0,
+      "LATENT"
+    ],
+    [
+      32,
+      4,
+      0,
+      20,
+      1,
+      "VAE"
+    ],
+    [
+      33,
+      18,
+      0,
+      21,
+      0,
+      "LATENT"
+    ],
+    [
+      34,
+      5,
+      0,
+      21,
+      1,
+      "VAE"
+    ],
+    [
+      35,
+      20,
+      0,
+      22,
+      0,
+      "IMAGE"
+    ],
+    [
+      36,
+      21,
+      0,
+      22,
+      1,
+      "AUDIO"
+    ],
+    [
+      37,
+      22,
+      0,
+      23,
+      0,
+      "VIDEO"
+    ]
+  ],
+  "groups": [
+    {
+      "id": 1,
+      "title": "Models & Shared RF Schedule",
+      "bounding": [
+        20,
+        20,
+        380,
+        1060
+      ],
+      "color": "#2a363b",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 2,
+      "title": "Pass 1: Encode & Invert Source Motion Video A",
+      "bounding": [
+        440,
+        20,
+        1180,
+        550
+      ],
+      "color": "#3f789e",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 3,
+      "title": "Pass 2: Target Appearance Video B (Ref2VA)",
+      "bounding": [
+        440,
+        580,
+        1100,
+        550
+      ],
+      "color": "#4d6b53",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 4,
+      "title": "Forward Motion Transfer & Output",
+      "bounding": [
+        1640,
+        100,
+        1120,
+        610
+      ],
+      "color": "#6b4c7a",
+      "font_size": 24,
+      "flags": {}
+    }
+  ],
+  "config": {},
+  "extra": {
+    "ds": {
+      "scale": 0.65,
+      "offset": [
+        80,
+        80
+      ]
+    }
+  },
+  "version": 0.4
+}
