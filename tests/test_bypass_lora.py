@@ -13,6 +13,7 @@ import torch.nn.functional as F
 import comfy.model_management
 import comfy.ops
 from comfy.model_patcher import ModelPatcher
+from comfy.weight_adapter.bypass import BypassInjectionManager
 from comfy.weight_adapter.lora import LoRAAdapter
 
 BypassLoRANode = harness.pack.NODE_CLASS_MAPPINGS["H3ExperimentsBypassLoRA"]
@@ -332,6 +333,73 @@ class BypassLoRATests(unittest.TestCase):
         h_mid = F.linear(F.linear(F.linear(x, down), mid), up) * (0.5 * (2.0 / 2.0))
         y_exp = y_base + _expected_delta(a1, 1.0, x) + h_mid
         torch.testing.assert_close(y_actual, y_exp, atol=1e-5, rtol=1e-5)
+
+    def test_mixed_with_stock_bypass_lora_upstream_and_downstream_ejects_cleanly(self):
+        base = reg_tests.tiny_model()
+        patcher = ModelPatcher(base, torch.device("cpu"), torch.device("cpu"))
+        proj = base.diffusion_model.blocks[0].attn.qkv_proj
+        orig_fwd = proj.forward
+        key = "diffusion_model.blocks.0.attn.qkv_proj.weight"
+
+        a_stock = _make_lora_adapter(proj.out_features, proj.in_features, seed=71)
+        a_h3_1 = _make_lora_adapter(proj.out_features, proj.in_features, seed=72)
+        a_h3_2 = _make_lora_adapter(proj.out_features, proj.in_features, seed=73)
+        x = torch.randn(4, proj.in_features)
+        y_base = proj(x)
+
+        def attach_stock_bypass(mp, adapter, strength):
+            cloned = mp.clone()
+            mgr = BypassInjectionManager()
+            mgr.add_adapter(key, adapter, strength=strength)
+            cloned.set_injections("bypass_lora", mgr.create_injections(cloned.model))
+            return cloned
+
+        # Order 1 (exact seq 0 -> seq 1 regression): stock bypass upstream -> H3Bypass downstream.
+        m_stock = attach_stock_bypass(patcher, a_stock, 1.0)
+        m_mixed_1 = bypass_mod.apply_bypass_lora(m_stock, {key: a_h3_1}, 0.8, "h3_1")
+        m_mixed_1.inject_model()
+        y_mixed_1 = proj(x)
+        m_mixed_1.eject_model()
+
+        self.assertEqual(proj.forward, orig_fwd)
+        self.assertFalse(getattr(proj, "comfy_force_forward", False))
+        torch.testing.assert_close(
+            y_mixed_1,
+            y_base + _expected_delta(a_stock, 1.0, x) + _expected_delta(a_h3_1, 0.8, x),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # Follow-up run with two chained H3Bypass nodes must succeed cleanly.
+        m_next_1 = bypass_mod.apply_bypass_lora(patcher, {key: a_h3_1}, 1.0, "h3_1")
+        m_next_2 = bypass_mod.apply_bypass_lora(m_next_1, {key: a_h3_2}, 0.6, "h3_2")
+        m_next_2.inject_model()
+        y_next = proj(x)
+        m_next_2.eject_model()
+        self.assertEqual(proj.forward, orig_fwd)
+        torch.testing.assert_close(
+            y_next,
+            y_base + _expected_delta(a_h3_1, 1.0, x) + _expected_delta(a_h3_2, 0.6, x),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+
+        # Order 2: H3Bypass upstream -> stock bypass downstream (FIFO eject hits H3Bypass first).
+        m_h3_first = bypass_mod.apply_bypass_lora(patcher, {key: a_h3_1}, 0.8, "h3_1")
+        m_mixed_2 = attach_stock_bypass(m_h3_first, a_stock, 1.0)
+        m_mixed_2.inject_model()
+        y_mixed_2 = proj(x)
+        m_mixed_2.eject_model()
+
+        self.assertEqual(proj.forward, orig_fwd)
+        self.assertFalse(getattr(proj, "comfy_force_forward", False))
+        torch.testing.assert_close(
+            y_mixed_2,
+            y_base + _expected_delta(a_h3_1, 0.8, x) + _expected_delta(a_stock, 1.0, x),
+            atol=1e-5,
+            rtol=1e-5,
+        )
+        torch.testing.assert_close(proj(x), y_base, atol=0.0, rtol=0.0)
 
 
 if __name__ == "__main__":

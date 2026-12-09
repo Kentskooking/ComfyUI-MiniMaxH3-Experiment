@@ -11,8 +11,9 @@ import comfy.model_management
 import comfy.model_patcher
 import comfy.ops
 import comfy.utils
+from comfy.patcher_extension import PatcherInjection
 from comfy.weight_adapter.base import WeightAdapterBase
-from comfy.weight_adapter.bypass import BypassInjectionManager
+from comfy.weight_adapter.bypass import BypassForwardHook, BypassInjectionManager
 from comfy.weight_adapter.lora import LoRAAdapter
 from comfy_api.latest import io
 import folder_paths
@@ -117,8 +118,73 @@ class StackedBypassAdapter(WeightAdapterBase):
         return out
 
 
-def _stack_injection_key(stack):
+class _ChainSafeBypassHook(BypassForwardHook):
+    """BypassForwardHook that unlinks safely even if an outer hook wraps it during forward-order ejection."""
+
+    def eject(self):
+        if self.original_forward is None:
+            return
+        if self.module.forward == self._bypass_forward:
+            self.module.forward = self.original_forward
+            self.module.comfy_force_forward = self.original_force_forward
+        else:
+            # Another bypass hook wrapped ours and will eject after us (ComfyUI ejects in FIFO order).
+            # Splice our saved original_forward into the outer hook so its eject restores the real forward.
+            cur = getattr(self.module.forward, "__self__", None)
+            seen = set()
+            while cur is not None and id(cur) not in seen and hasattr(cur, "original_forward"):
+                seen.add(id(cur))
+                if cur.original_forward == self._bypass_forward:
+                    cur.original_forward = self.original_forward
+                    if hasattr(cur, "original_force_forward"):
+                        cur.original_force_forward = self.original_force_forward
+                    break
+                cur = getattr(cur.original_forward, "__self__", None)
+        self.original_forward = None
+
+
+class _ChainSafeBypassManager(BypassInjectionManager):
+    def create_injections(self, model):
+        self.hooks.clear()
+        for key, (adapter, strength) in self.adapters.items():
+            module = self._get_module_by_key(model, key)
+            if module is None or not hasattr(module, "weight"):
+                continue
+            self.hooks.append(_ChainSafeBypassHook(module, adapter, multiplier=strength))
+
+        def inject_all(model_patcher):
+            for hook in self.hooks:
+                hook.inject()
+
+        def eject_all(model_patcher):
+            for hook in reversed(self.hooks):
+                hook.eject()
+
+        return [PatcherInjection(inject=inject_all, eject=eject_all)]
+
+
+def _wrap_with_prior_injections(prior_injections, inner_injections):
+    if not prior_injections:
+        return inner_injections
+
+    ordered = list(prior_injections) + list(inner_injections)
+
+    def inject_all(model_patcher):
+        for inj in ordered:
+            inj.inject(model_patcher)
+
+    def eject_all(model_patcher):
+        for inj in reversed(ordered):
+            inj.eject(model_patcher)
+
+    return [PatcherInjection(inject=inject_all, eject=eject_all)]
+
+
+def _stack_injection_key(stack, extra_tag=""):
     digest = hashlib.sha256()
+    if extra_tag:
+        digest.update(extra_tag.encode("utf-8"))
+        digest.update(b"\x1d")
     for source_id, strength, adapters in stack:
         digest.update(str(source_id).encode("utf-8"))
         digest.update(b"\x00")
@@ -174,6 +240,13 @@ def apply_bypass_lora(model, loaded_patches, strength_model, source_id):
     if not bypass_adapters:
         return patched
 
+    # Capture any upstream stock LoraLoaderBypassModelOnly injection so inject/eject stays strictly LIFO.
+    prior_stock = list(patched.attachments.get(f"{PATCH_KEY}_prior_stock", ()))
+    if "bypass_lora" in patched.injections:
+        prior_stock.extend(patched.injections["bypass_lora"])
+        patched.remove_injections("bypass_lora")
+        patched.attachments[f"{PATCH_KEY}_prior_stock"] = tuple(prior_stock)
+
     prev_stack = patched.attachments.get(PATCH_KEY, ())
     new_stack = prev_stack + ((source_id, strength_model, bypass_adapters),)
     patched.attachments[PATCH_KEY] = new_stack
@@ -185,7 +258,7 @@ def apply_bypass_lora(model, loaded_patches, strength_model, source_id):
             grouped.setdefault(key, []).append((adapter, strength))
 
     bank = torch.nn.ModuleList()
-    manager = BypassInjectionManager()
+    manager = _ChainSafeBypassManager()
     for key in sorted(grouped):
         entries = grouped[key]
         linear_entries = []
@@ -207,8 +280,10 @@ def apply_bypass_lora(model, loaded_patches, strength_model, source_id):
     if manager.get_hook_count() == 0:
         raise ValueError(f"None of the LoRA keys in {source_id} matched modules in this model.")
 
-    stack_key = _stack_injection_key(new_stack)
-    patched.set_injections(stack_key, injections)
+    wrapped = _wrap_with_prior_injections(prior_stock, injections)
+    extra_tag = f"stock:{len(prior_stock)}" if prior_stock else ""
+    stack_key = _stack_injection_key(new_stack, extra_tag=extra_tag)
+    patched.set_injections(stack_key, wrapped)
     if len(bank) > 0:
         weights = comfy.model_patcher.ModelPatcher(bank, patched.load_device, patched.offload_device)
         patched.set_additional_models(stack_key, [weights])
