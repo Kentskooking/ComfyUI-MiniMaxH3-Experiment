@@ -2,6 +2,21 @@
 
 [Installation and examples](../README.md)
 
+## H3 Bypass LoRA Loader
+
+**H3 Bypass LoRA Loader** (`H3ExperimentsBypassLoRA`, under **MiniMax H3 Experiments / sampling**)
+is a stackable, chainable float-bypass LoRA loader designed for quantized models
+(such as MiniMax H3 `INT8 ConvRot` and `NVFP4`) as well as full-precision models.
+
+Unlike ComfyUI's standard `LoraLoaderModelOnly` (which merges LoRA deltas into
+quantized weights and stochastically requantizes them back down to INT8/NVFP4)
+and stock `LoraLoaderBypassModelOnly` (which overwrites a single `"bypass_lora"`
+injection key when chained), **H3 Bypass LoRA Loader**:
+
+- Leaves base quantized weights completely untouched (`y = base_forward(x) + sum_i B_i(A_i(x))` in compute dtype).
+- Safely chains any number of nodes (`Model -> H3 Bypass LoRA Loader -> H3 Bypass LoRA Loader -> ...`) by compiling the full stack into a single atomic bypass hook per module, keeping branch isolation (e.g., `SplitSigmas` handoffs) and hook ejection clean.
+- Stores fused low-rank factors in ComfyUI-managed `additional_models` so native load/offload and low-VRAM memory management apply automatically.
+
 ## H3 Custom Sigmas
 
 **H3 Custom Sigmas** (`H3ExperimentsCustomSigmas`, under **MiniMax H3 Experiments / sampling**)

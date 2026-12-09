@@ -18,6 +18,14 @@ entry point. Node schemas and their nearby implementation stay together.
 
 ## Sampling experiments
 
+- `sampling/bypass_lora.py`: V3 node `H3ExperimentsBypassLoRA` (**H3 Bypass LoRA
+  Loader**) providing chainable float-bypass LoRA loading without base-weight
+  dequantization or stochastic requantization. Tracks an immutable stack in
+  `ModelPatcher.attachments["h3_bypass_lora"]`, fuses stacked 2D linear LoRA
+  factors into one managed `additional_models` `ModelPatcher` bank per stack,
+  and installs one atomic `BypassInjectionManager` injection under a
+  stack-content-hashed key so repeated runs, chained loaders, and branched
+  `SplitSigmas` paths eject and re-inject cleanly.
 - `sampling/custom_sigmas.py`: V3 node `H3ExperimentsCustomSigmas` providing
   preset T2V (`Max Surreal`, `Balanced`, `Safest`) and 1.0-anchored I2V
   (`Surreal`, `Safe Surreal`) sigma schedules with log-linear step interpolation

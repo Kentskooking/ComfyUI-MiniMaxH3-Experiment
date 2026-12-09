@@ -9,6 +9,7 @@ from .sampling.regional_attention import H3RegionalAttentionGuider
 from .sampling.regional_interaction import H3RegionalInteractionGuider
 from .sampling.continuation import H3ContinuationSampler, H3LoadContinuationState
 from .sampling.custom_sigmas import H3CustomSigmas
+from .sampling.bypass_lora import H3BypassLoRA
 from .sampling.modality_lora import H3ModalityLoRA
 from .sampling.selective_lora import H3SelectiveLoRA
 from .sampling.replay import H3ReplayCapture, H3ReplayProbe
@@ -55,6 +56,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsRFEditSampler": H3RFEditSampler,
     "H3ExperimentsAVLatentMix": H3AVLatentMix,
     "H3ExperimentsCustomSigmas": H3CustomSigmas,
+    "H3ExperimentsBypassLoRA": H3BypassLoRA,
     "H3ExperimentsModalityLoRA": H3ModalityLoRA,
     "H3ExperimentsSelectiveLoRA": H3SelectiveLoRA,
     "H3ExperimentsLatentCompositeMasked": H3LatentCompositeMasked,
@@ -98,6 +100,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsRFEditSampler": "H3 RF Edit / Motion Transfer Sampler (Beta)",
     "H3ExperimentsAVLatentMix": "H3 AV Latent Mix / SLERP (Beta)",
     "H3ExperimentsCustomSigmas": "H3 Custom Sigmas",
+    "H3ExperimentsBypassLoRA": "H3 Bypass LoRA Loader",
     "H3ExperimentsModalityLoRA": "H3 Modality LoRA (Beta)",
     "H3ExperimentsSelectiveLoRA": "H3 Selective LoRA (Beta)",
     "H3ExperimentsLatentCompositeMasked": "H3 Latent Composite Masked",
