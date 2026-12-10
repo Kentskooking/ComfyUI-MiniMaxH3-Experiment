@@ -18,6 +18,14 @@ entry point. Node schemas and their nearby implementation stay together.
 
 ## Sampling experiments
 
+- `sampling/flow_continuation.py`: `H3ExperimentsFlowContinuationSampler` (**H3
+  Flow Continuation Sampler (Beta)**) implementing exact Diffusion-Forcing
+  per-frame AV continuation (`_FlowContinuationSamplerImpl`) without
+  `KSamplerX0Inpaint` output averaging. Supports any `5 + 17k` context boundary
+  (5, 22, 39, ...), exact carried-audio ODE stepping (`euler`/`heun`),
+  configurable `locked_frames` + power-of-2 quantized denoise ramps matching
+  H3's `ceil(m*256)/256` token mask grid, `BasicGuider`/`CFGGuider`/regional/
+  masked guiders, `loop_all`, and standalone `previous_latent` extension.
 - `sampling/bypass_lora.py`: V3 node `H3ExperimentsBypassLoRA` (**H3 Bypass LoRA
   Loader**) providing chainable float-bypass LoRA loading without base-weight
   dequantization or stochastic requantization. Tracks an immutable stack in

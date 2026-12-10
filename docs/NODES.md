@@ -311,6 +311,39 @@ Connecting an upstream frame input disables seconds editing and updates the
 display after execution. This sets one window's length, not total continuation
 duration. Continuation still needs a window larger than its carried context.
 
+## H3 Flow Continuation Sampler (Beta)
+
+**H3 Flow Continuation Sampler (Beta)** (`H3ExperimentsFlowContinuationSampler`,
+under **MiniMax H3 Experiments / continuation**) is a separate continuation
+sampler that replaces ComfyUI's `KSamplerX0Inpaint` latent-averaging path with
+exact **Diffusion-Forcing per-frame rectified-flow ODE sampling** for both video
+and stereo audio. Existing `H3 Continuation Sampler (Beta)` workflows remain
+completely unchanged.
+
+- **Compact phase-aligned tail carryover (`context_frames`):** supports every
+  native H3 `5 + 17k` latent boundary (**5, 22, 39, 56, 73, ...** frames),
+  defaulting to **22 frames** (`7` video latents + `37` audio ticks, ~0.92 s)
+  instead of forcing 39/90-frame minimum overlaps. Audio tick rounding is
+  tracked on the global 40 Hz timeline with zero drift across cycles.
+- **No ghosted latent crossfading:** unlocked tail frames (`locked_frames` to
+  `context_frames`) are initialized along their exact rectified-flow curve
+  $x_k(\sigma_0) = (1 - m_k \sigma_0) z_{\text{prev}, k} + m_k \sigma_0 \epsilon_k$
+  and denoised cleanly via H3's native per-token AdaLN timesteps
+  ($t_k = 1 - m_k \sigma$) and scaled velocities ($m_k v_\theta$), including
+  exact `ModelSamplingAV` carried-audio coordinates — without clamping outputs
+  back to `m * pred + (1 - m) * old`.
+- **Controls:** `locked_frames` pins the leading overlap frames strictly (`m=0`)
+  for a seamless anchor; `ramp_curve` (`cosine`, `linear`, `ease_in`, `ease_out`,
+  `flat`), `ramp_start_denoise`, and `ramp_end_denoise` shape how quickly the
+  carried tail becomes overwritable; `audio_ramp_mode` (`match_video`,
+  `locked_context`, `free_after_locked`) controls stereo audio carryover;
+  `solver` selects `euler` (Turbo) or `heun` (base non-turbo).
+- **Broad guider & chaining support:** works with **BasicGuider**, **CFGGuider**,
+  **H3 Regional Attention / Interaction Guider**, and **H3 Masked Conditioning
+  Guider**. Accepts `H3 FLF Continuation Schedule (Beta)` + `H3 FLF Motion
+  Continuity (Beta)`, `resume_state`, or an optional standalone `previous_latent`
+  for one-shot continuation from any existing H3 AV latent.
+
 ## H3 Continuation Sampler (Beta)
 
 Replace `SamplerCustomAdvanced` after either regional guider or **H3 Masked
