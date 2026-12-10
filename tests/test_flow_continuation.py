@@ -336,6 +336,129 @@ class FlowContinuationTests(unittest.TestCase):
                 for a_t, b_t in zip(full_out["samples"].unbind(), resumed_out["samples"].unbind()):
                     torch.testing.assert_close(a_t, b_t, rtol=1e-5, atol=1e-5)
 
+    def test_chunked_song_audio_encodes_only_active_span_and_locks_across_cycles(self):
+        class FakeAudioVAE:
+            audio_sample_rate = 32000
+
+            def __init__(self):
+                self.call_lengths = []
+
+            def encode(self, wav_b_l_c):
+                # wav_b_l_c: [1, L, 2] -> deterministic per-tick latent [1, 32, 2, T]
+                self.call_lengths.append(int(wav_b_l_c.shape[1]))
+                t = wav_b_l_c.shape[1] // 800
+                frames = wav_b_l_c[:, :t * 800, :].reshape(1, t, 800, 2).mean(dim=2)  # [1, t, 2]
+                z = frames.permute(0, 2, 1).unsqueeze(1).expand(1, 32, 2, t).clone()
+                return z
+
+        # 60-second track at 48 kHz (way longer than our 124-frame = 5.17s 3-cycle generation!)
+        sr = 48000
+        total_samples = sr * 60
+        ramp = torch.linspace(0.1, 1.0, total_samples).view(1, 1, -1).repeat(1, 2, 1)
+        song = {"waveform": ramp, "sample_rate": sr}
+        fake_vae = FakeAudioVAE()
+
+        # Verify missing audio_vae raises clearly
+        with self.assertRaises(ValueError):
+            self.node.sample(
+                self.noise, self.basic_guider(), self.sigmas, self.latent(56),
+                cycles=2, context_frames=22, song_audio=song, audio_vae=None,
+            )
+
+        out, state, report = self.node.sample(
+            self.noise, self.basic_guider(), self.sigmas, self.latent(56),
+            cycles=3, context_frames=22, locked_frames=5,
+            song_audio=song, audio_vae=fake_vae,
+            song_start_seconds=10.0, song_audio_denoise=0.0,
+            save_checkpoints=False,
+        )
+        # 3 cycles @ 56f/22f = 124 frames = 207 audio ticks (~5.175s).
+        # Never encoded anywhere near the 60s track!
+        self.assertEqual(state["frames"], 124)
+        self.assertEqual(len(fake_vae.call_lengths), 1)
+        self.assertLess(max(fake_vae.call_lengths), 32000 * 10)
+        self.assertIn("Song audio: start=10.00s, chunk-encoded 207 ticks", report)
+
+        # Verify locked song audio survived bit-exact across all 3 cycles
+        expected_song, _, _ = fc.encode_song_span_chunked(fake_vae, song, 0, 207, start_seconds=10.0)
+        _, out_a = out["samples"].unbind()
+        torch.testing.assert_close(out_a.cpu(), expected_song.cpu(), rtol=1e-4, atol=1e-4)
+
+    def test_song_audio_loop_all_opens_wider_closing_audio_bridge_and_short_song_fallback(self):
+        class FakeAudioVAE:
+            audio_sample_rate = 32000
+
+            def encode(self, wav_b_l_c):
+                t = wav_b_l_c.shape[1] // 800
+                return torch.full((1, 32, 2, t), 0.42)
+
+        cond0_emb, cond0_meta = self.unmasked_cond(0)
+        cond1_emb, cond1_meta = self.unmasked_cond(1)
+        entries = [
+            [cond0_emb, {**cond0_meta, "minimax_keyframes": [
+                {"resolved_frame_index": 0, "latent": torch.randn(1, 24, 1, 4, 6)},
+                {"resolved_frame_index": 55, "latent": torch.randn(1, 24, 1, 4, 6)},
+            ]}],
+            [cond1_emb, {**cond1_meta, "minimax_keyframes": [
+                {"resolved_frame_index": 0, "latent": torch.randn(1, 24, 1, 4, 6)},
+                {"resolved_frame_index": 55, "latent": torch.randn(1, 24, 1, 4, 6)},
+            ]}],
+        ]
+        sched_cond = [[cond0_emb, {**cond0_meta, SCHEDULE_KEY: {
+            "distribution": "per_cycle", "entries": entries,
+            "frame_chain": True, "reanchor_junction": False, "loop_all": True,
+        }}]]
+
+        seen_audio_masks = []
+
+        def observe_mask(executor, x, timestep, context, transformer_options, **kwargs):
+            am = kwargs.get("audio_denoise_mask")
+            if am is not None:
+                seen_audio_masks.append(am[0, 0, 0].detach().cpu().clone())
+            return executor(x, timestep, context, transformer_options, **kwargs)
+
+        patcher = self.patcher.clone()
+        patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "obs_am", observe_mask)
+        guider = Guider_Basic(patcher)
+        guider.set_conds(sched_cond)
+
+        # 10s stereo track at 32 kHz
+        song = {"waveform": torch.ones(1, 2, 32000 * 10) * 0.25, "sample_rate": 32000}
+        out, state, report = self.node.sample(
+            self.noise, guider, self.sigmas, self.latent(56),
+            cycles=2, context_frames=22, locked_frames=5,
+            song_audio=song, audio_vae=FakeAudioVAE(),
+            song_audio_denoise=0.0, loop_audio_bridge=True,
+            save_checkpoints=False,
+        )
+        self.assertTrue(state["loop_closed"])
+        self.assertIn("loop_audio_bridge=on", report)
+        self.assertIn("locked-opening max error video=0, audio=0", report)
+        # On cycle 1 (index 0): audio mask is all 0.0 (locked song)
+        self.assertTrue(torch.all(seen_audio_masks[0] == 0.0))
+        # On closing cycle (index 1, 73f = 122 ticks): outer edges locked (0.0), middle 100% free (1.0), ramped flanks!
+        closing_am = seen_audio_masks[-1]
+        self.assertEqual(float(closing_am[0]), 0.0)
+        self.assertEqual(float(closing_am[-1]), 0.0)
+        self.assertEqual(float(closing_am[len(closing_am) // 2]), 1.0)
+        self.assertGreater(int((closing_am > 0.0).sum()), 90)
+
+        # Short song (1.0s < 2.33s cycle 1) gracefully leaves post-song ticks free (1.0)
+        short_song = {"waveform": torch.ones(1, 2, 32000) * 0.25, "sample_rate": 32000}
+        seen_audio_masks.clear()
+        g_short = Guider_Basic(patcher)
+        g_short.set_conds([self.unmasked_cond(0)])
+        self.node.sample(
+            self.noise, g_short, self.sigmas, self.latent(56),
+            cycles=1, context_frames=22,
+            song_audio=short_song, audio_vae=FakeAudioVAE(),
+            song_audio_denoise=0.0, save_checkpoints=False,
+        )
+        self.assertEqual(float(seen_audio_masks[0][0]), 0.0)
+        self.assertEqual(float(seen_audio_masks[0][39]), 0.0)
+        self.assertEqual(float(seen_audio_masks[0][40]), 1.0)
+        self.assertEqual(float(seen_audio_masks[0][-1]), 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

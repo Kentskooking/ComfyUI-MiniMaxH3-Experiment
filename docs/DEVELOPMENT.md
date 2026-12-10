@@ -25,7 +25,11 @@ entry point. Node schemas and their nearby implementation stay together.
   (5, 22, 39, ...), exact carried-audio ODE stepping (`euler`/`heun`),
   configurable `locked_frames` + power-of-2 quantized denoise ramps matching
   H3's `ceil(m*256)/256` token mask grid, `BasicGuider`/`CFGGuider`/regional/
-  masked guiders, `loop_all`, and standalone `previous_latent` extension.
+  masked guiders, `loop_all`, standalone `previous_latent` extension, and
+  optional chunk-encoded `song_audio` + `audio_vae` (`encode_song_span_chunked`
+  with bounded 8s chunks + 1s causal lead-in and wider `loop_audio_bridge` on
+  closing cycles). `conditioning/flf_chain.py` + `web/flf_chain.js` also expose
+  optional `shared_audio_prompt` appended to every transition before Qwen encoding.
 - `sampling/bypass_lora.py`: V3 node `H3ExperimentsBypassLoRA` (**H3 Bypass LoRA
   Loader**) providing chainable float-bypass LoRA loading without base-weight
   dequantization or stochastic requantization. Tracks an immutable stack in

@@ -43,6 +43,9 @@ class H3FLFContinuationSchedule(io.ComfyNode):
                 io.String.Input("loop_prompt", default="", optional=True, multiline=True,
                     dynamic_prompts=True, display_name="Last image to first image",
                     tooltip="Motion for closing the loop. Shared prompt overrides this when enabled."),
+                io.String.Input("shared_audio_prompt", default="", optional=True, multiline=True,
+                    dynamic_prompts=True, display_name="Shared audio / music prompt",
+                    tooltip="Optional music or audio description appended to every transition prompt (including loop prompt) before Qwen encoding. Leave blank for no change."),
             ],
             outputs=[io.Conditioning.Output(display_name="positive"), io.Latent.Output(),
                      io.Int.Output(display_name="cycles", tooltip="Image count minus one, or image count with loop all. Connect to the continuation sampler.")],
@@ -50,7 +53,7 @@ class H3FLFContinuationSchedule(io.ComfyNode):
 
     @classmethod
     def execute(cls, clip, vae, width, height, length, image_count, shared_prompt=False, shared_prompt_text="",
-                loop_all=False, loop_prompt=""):
+                loop_all=False, loop_prompt="", shared_audio_prompt=""):
         count = int(image_count["image_count"])
         latent, frames = _empty_av_latent(width, height, length)
         images, anchors = [], []
@@ -60,10 +63,14 @@ class H3FLFContinuationSchedule(io.ComfyNode):
                             "disabled" if index == 1 else "center")
             images.append(image)
             anchors.append(vae.encode(image))
+        audio_suffix = shared_audio_prompt.strip() if shared_audio_prompt else ""
         entries = []
         for index in range(count if loop_all else count - 1):
             following = (index + 1) % count
             prompt = shared_prompt_text if shared_prompt else (loop_prompt if following == 0 else image_count.get(f"prompt_{index + 1}", ""))
+            if audio_suffix:
+                base = prompt.strip() if prompt else ""
+                prompt = f"{base}\n\n{audio_suffix}" if base else audio_suffix
             result = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=[images[index], images[following]]))
             if len(result) != 1:
                 raise ValueError("H3 FLF continuation needs one encoding per transition, without CLIP timestep hooks.")

@@ -5,7 +5,8 @@ const promptName = /^(image_count\.prompt_\d+|loop_prompt)$/;
 function widgetNames(count) {
     return ["width", "height", "length", "image_count",
         ...Array.from({ length: count - 1 }, (_, i) => `image_count.prompt_${i + 1}`),
-        "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt"];
+        "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt",
+        "shared_audio_prompt"];
 }
 
 function rememberPrompts(node) {
@@ -19,12 +20,17 @@ function rebuildSections(node) {
     node.widgets = node.widgets.filter(widget => widget.type !== "h3_flf_header");
     const shared = node.widgets.find(widget => widget.name === "shared_prompt");
     const sharedText = node.widgets.find(widget => widget.name === "shared_prompt_text");
+    const sharedAudio = node.widgets.find(widget => widget.name === "shared_audio_prompt");
     const loop = node.widgets.find(widget => widget.name === "loop_all");
     const useLoop = loop?.value === true;
     const useShared = shared?.value === true;
     if (sharedText) {
         sharedText.hidden = !useShared;
         sharedText.computeLayoutSize = () => ({ minHeight: 140, maxHeight: 200 });
+    }
+    if (sharedAudio) {
+        sharedAudio.hidden = false;
+        sharedAudio.computeLayoutSize = () => ({ minHeight: 72, maxHeight: 110 });
     }
     const reanchor = node.widgets.find(widget => widget.name === "image_count.reanchor_junction");
     if (reanchor) {
@@ -42,7 +48,7 @@ function rebuildSections(node) {
     }
     const saved = node.properties.h3_flf_prompts ??= {};
     const count = Number(node.widgets.find(widget => widget.name === "image_count").value);
-    const controls = [reanchor, shared, loop, sharedText].filter(Boolean);
+    const controls = [reanchor, shared, loop, sharedText, sharedAudio].filter(Boolean);
     const prompts = node.widgets.filter(widget => promptName.test(widget.name));
     node.widgets = node.widgets.filter(widget => !controls.includes(widget) && !prompts.includes(widget));
     node.widgets.push(...controls);

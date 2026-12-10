@@ -49,6 +49,27 @@ class FLFChainTests(unittest.TestCase):
         self.chain(shared_prompt=True, shared_prompt_text="")
         self.assertEqual([text for text, _ in self.clip.calls], ["", ""])
 
+    def test_shared_audio_prompt_appends_to_every_transition_including_loop(self):
+        fields = {
+            "image_count": "3",
+            "images": {f"image_{i + 1}": img for i, img in enumerate(self.images)},
+            "prompt_1": "morph A to B",
+            "prompt_2": "",
+        }
+        H3FLFContinuationSchedule.execute(
+            self.clip, self.vae, 96, 64, 56, fields,
+            shared_prompt=False, loop_all=True, loop_prompt="return C to A",
+            shared_audio_prompt="driving retro synth beat",
+        )
+        self.assertEqual(
+            [text for text, _ in self.clip.calls],
+            [
+                "morph A to B\n\ndriving retro synth beat",
+                "driving retro synth beat",
+                "return C to A\n\ndriving retro synth beat",
+            ],
+        )
+
     def test_shared_prompt_normalized_dispatch(self):
         cls = H3FLFContinuationSchedule
         inputs = {"clip": self.clip, "vae": self.vae, "width": 96, "height": 64,

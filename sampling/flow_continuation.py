@@ -5,7 +5,9 @@ import math
 from time import perf_counter
 
 import torch
+import torch.nn.functional as F
 
+import comfy.audio
 import comfy.model_management
 import comfy.model_patcher
 import comfy.nested_tensor
@@ -41,6 +43,249 @@ from .regional_attention import H3RegionalGuider, join_conditioning
 
 VIDEO_MASK_QUANT = 64
 AUDIO_MASK_QUANT = 16
+SONG_CHUNK_TICKS = 320
+SONG_LEAD_TICKS = 40
+SONG_LOOKAHEAD_TICKS = 8
+SONG_AUDIO_HOP = 800
+SONG_AUDIO_SR = 32000
+
+
+def _read_song_audio(song_audio):
+    try:
+        waveform = song_audio["waveform"]
+        sample_rate = int(song_audio["sample_rate"])
+    except Exception as exc:
+        if type(song_audio).__name__ == "LazyAudioMap" and "failed to extract audio" in str(exc):
+            return None
+        raise
+    if waveform is None or waveform.ndim != 3 or waveform.numel() == 0 or waveform.shape[-1] == 0:
+        return None
+    if sample_rate <= 0:
+        raise ValueError(f"song_audio sample_rate must be positive, got {sample_rate}.")
+    wav = waveform[:1].detach().cpu().float()
+    if wav.shape[1] == 1:
+        wav = wav.repeat(1, 2, 1)
+    elif wav.shape[1] > 2:
+        wav = wav[:, :2, :]
+    return wav, sample_rate
+
+
+def encode_song_span_chunked(
+    audio_vae,
+    song_audio,
+    first_tick,
+    end_tick,
+    start_seconds=0.0,
+    *,
+    chunk_ticks=SONG_CHUNK_TICKS,
+    lead_ticks=SONG_LEAD_TICKS,
+    lookahead_ticks=SONG_LOOKAHEAD_TICKS,
+):
+    """Encode only the active [first_tick, end_tick) song span in bounded chunks with causal lead-in."""
+    loaded = _read_song_audio(song_audio)
+    if loaded is None:
+        return None, first_tick, first_tick
+    wav, src_sr = loaded
+    vae_sr = int(getattr(audio_vae, "audio_sample_rate", SONG_AUDIO_SR))
+    fsm = getattr(audio_vae, "first_stage_model", None)
+    hop = int(getattr(fsm, "hop_length", SONG_AUDIO_HOP))
+    base_target = round(max(0.0, float(start_seconds)) * vae_sr)
+    total_target_samples = math.floor(wav.shape[-1] * vae_sr / src_sr)
+    available_ticks = max(0, (total_target_samples - base_target) // hop)
+    encode_end = min(int(end_tick), available_ticks)
+    first_tick = max(0, int(first_tick))
+    if encode_end <= first_tick:
+        return None, first_tick, first_tick
+
+    pieces = []
+    cur = first_tick
+    while cur < encode_end:
+        sub_end = min(cur + int(chunk_ticks), encode_end)
+        s0 = base_target + cur * hop
+        s1 = base_target + sub_end * hop
+        actual_lead = min(int(lead_ticks), max(0, s0 // hop))
+        read_start = s0 - actual_lead * hop
+        read_end = s1 + int(lookahead_ticks) * hop
+        desired_len = read_end - read_start
+
+        if src_sr == vae_sr:
+            seg = wav[..., read_start:min(read_end, wav.shape[-1])]
+        else:
+            src0 = math.floor(read_start * src_sr / vae_sr)
+            src1 = math.ceil(read_end * src_sr / vae_sr)
+            margin = min(src0, max(1, int(0.05 * src_sr)))
+            src_slice_start = src0 - margin
+            src_slice_end = min(wav.shape[-1], src1 + margin)
+            raw_seg = wav[..., src_slice_start:src_slice_end]
+            if raw_seg.shape[-1] == 0:
+                seg = wav.new_zeros((1, 2, desired_len))
+            else:
+                res = comfy.audio.resample(raw_seg, src_sr, vae_sr)
+                trim_left = round((read_start - src_slice_start * vae_sr / src_sr))
+                trim_left = max(0, trim_left)
+                seg = res[..., trim_left:trim_left + desired_len]
+
+        if seg.shape[-1] < desired_len:
+            seg = F.pad(seg, (0, desired_len - seg.shape[-1]))
+        elif seg.shape[-1] > desired_len:
+            seg = seg[..., :desired_len]
+
+        encoded = audio_vae.encode(seg.movedim(1, -1))
+        need = sub_end - cur
+        part = encoded[..., actual_lead:actual_lead + need]
+        if part.shape[-1] < need:
+            part = F.pad(part, (0, need - part.shape[-1]))
+        pieces.append(part.to(comfy.model_management.intermediate_device()).contiguous())
+        cur = sub_end
+
+    return torch.cat(pieces, dim=-1), first_tick, encode_end
+
+
+def _leading_zero_ticks(audio_mask, limit):
+    n = 0
+    while n < limit and float(audio_mask[0, 0, 0, n]) == 0.0:
+        n += 1
+    return n
+
+
+def _trailing_zero_ticks(audio_mask, limit):
+    total = audio_mask.shape[-1]
+    n = 0
+    while n < limit and float(audio_mask[0, 0, 0, total - 1 - n]) == 0.0:
+        n += 1
+    return n
+
+
+def apply_song_audio_to_target(
+    target,
+    song_latent,
+    song_origin_tick,
+    song_end_tick,
+    start_frame,
+    cycle_window,
+    *,
+    has_history,
+    closing,
+    context,
+    locked_frames,
+    ramp_curve,
+    ramp_start_denoise,
+    song_audio_denoise,
+    loop_audio_bridge,
+    plan=None,
+    suffix_plan=None,
+):
+    """Inject the exact time-aligned song latent slice and audio denoise mask for one cycle."""
+    video, audio = av_streams(target)
+    a_start = audio_tick(start_frame)
+    a_end = audio_tick(start_frame + cycle_window)
+    a_win = audio.shape[-1]
+
+    if "noise_mask" in target:
+        video_mask, audio_mask = target["noise_mask"].tensors
+        audio_mask = audio_mask.clone()
+    else:
+        video_mask = video.new_ones((1, 1, *video.shape[2:]), dtype=torch.float32)
+        audio_mask = audio.new_ones((1, 1, *audio.shape[2:]), dtype=torch.float32)
+
+    audio = audio.clone()
+    song_m = _quantize_mask_value(song_audio_denoise, AUDIO_MASK_QUANT)
+
+    cov_start = max(a_start, song_origin_tick)
+    cov_end = min(a_end, song_end_tick)
+    has_song_cov = song_latent is not None and cov_end > cov_start
+    l0 = cov_start - a_start if has_song_cov else 0
+    l1 = min(a_win, cov_end - a_start) if has_song_cov else 0
+    song_slice = (
+        song_latent[..., cov_start - song_origin_tick:cov_start - song_origin_tick + (l1 - l0)].to(audio)
+        if has_song_cov and l1 > l0
+        else None
+    )
+
+    if not has_history:
+        if song_slice is not None:
+            audio[..., l0:l1] = song_slice
+            audio_mask[..., l0:l1] = song_m
+    elif closing and loop_audio_bridge:
+        # Wider free/ramped closing audio bridge so H3 can musically connect outgoing song tail to opening song.
+        carried_a = plan["audio_steps"]
+        open_a = audio_tick(context)
+        lock_frames, _ = fit_locked_prefix(locked_frames, context)
+        lock_a = audio_tick(start_frame + lock_frames) - a_start if lock_frames > 0 else 0
+        lock_a = max(0, min(lock_a, carried_a))
+
+        open_lock_frames, _ = fit_locked_suffix(locked_frames, context)
+        open_lock_a = audio_tick(context) - audio_tick(context - open_lock_frames) if open_lock_frames > 0 else 0
+        open_lock_a = max(0, min(open_lock_a, open_a))
+
+        bridge_start_m = max(float(ramp_start_denoise), 0.25)
+        # Left outgoing tail: lock outer edge, ramp up smoothly to 1.0
+        audio_mask[..., :carried_a] = 0.0
+        left_ramp = carried_a - lock_a
+        if left_ramp > 0:
+            weights = _ramp_weights([1] * left_ramp, bridge_start_m, 1.0, ramp_curve, AUDIO_MASK_QUANT)
+            for off, w in enumerate(weights):
+                audio_mask[..., lock_a + off] = w
+
+        # Middle bridge: 100% free (zero latent, mask 1.0)
+        mid_end = a_win - open_a
+        if mid_end > carried_a:
+            audio[..., carried_a:mid_end] = 0.0
+            audio_mask[..., carried_a:mid_end] = 1.0
+
+        # Right incoming opening copy: ramp down 1.0 -> bridge_start_m into locked outer edge
+        open_am = audio_mask[..., -open_a:]
+        open_am.zero_()
+        right_ramp = open_a - open_lock_a
+        if right_ramp > 0:
+            weights = _ramp_weights([1] * right_ramp, bridge_start_m, 1.0, ramp_curve, AUDIO_MASK_QUANT, reverse=True)
+            for off, w in enumerate(weights):
+                open_am[..., off] = w
+
+        plan["locked_a"] = _leading_zero_ticks(audio_mask, carried_a)
+        plan["editable_a"] = carried_a - plan["locked_a"]
+        if suffix_plan is not None:
+            open_locked = _trailing_zero_ticks(audio_mask, open_a)
+            suffix_plan["opening_locked_a"] = open_locked
+            suffix_plan["opening_editable_a"] = open_a - open_locked
+    else:
+        carried_a = plan["audio_steps"]
+        open_a = audio_tick(context) if closing else 0
+        fill_limit = (a_win - open_a) if closing else a_win
+        if song_slice is not None:
+            # Keep carried overlap from prev_audio so stitching stays exact; apply song mask on covered carried ticks.
+            cov_carried_start = max(0, l0)
+            cov_carried_end = min(carried_a, l1)
+            if cov_carried_end > cov_carried_start:
+                if song_m == 0.0:
+                    audio_mask[..., cov_carried_start:cov_carried_end] = 0.0
+                else:
+                    lock_frames, _ = fit_locked_prefix(locked_frames, context)
+                    lock_a = audio_tick(start_frame + lock_frames) - a_start if lock_frames > 0 else 0
+                    lock_a = max(0, min(lock_a, carried_a))
+                    if lock_a > 0:
+                        audio_mask[..., :lock_a] = 0.0
+                    ramp_lo = max(lock_a, cov_carried_start)
+                    ramp_len = cov_carried_end - ramp_lo
+                    if ramp_len > 0:
+                        r_start = min(float(ramp_start_denoise), song_m)
+                        weights = _ramp_weights([1] * ramp_len, r_start, song_m, ramp_curve, AUDIO_MASK_QUANT)
+                        for off, w in enumerate(weights):
+                            audio_mask[..., ramp_lo + off] = w
+            # Fill brand-new suffix ticks with the freshly encoded song chunk.
+            new_start = max(carried_a, l0)
+            new_end = min(fill_limit, l1)
+            if new_end > new_start:
+                audio[..., new_start:new_end] = song_slice[..., new_start - l0:new_end - l0]
+                audio_mask[..., new_start:new_end] = song_m
+
+        plan["locked_a"] = _leading_zero_ticks(audio_mask, carried_a)
+        plan["editable_a"] = carried_a - plan["locked_a"]
+
+    return {
+        "samples": comfy.nested_tensor.NestedTensor((video, audio)),
+        "noise_mask": comfy.nested_tensor.NestedTensor((video_mask, audio_mask)),
+    }
 
 
 def fit_flow_context(requested, window):
@@ -541,6 +786,24 @@ class H3FlowContinuationSampler:
                 "previous_latent": ("LATENT", {
                     "tooltip": "Optional existing H3 AV latent to extend directly from cycle 1 using the same Diffusion-Forcing tail ramp (leave unconnected for normal multi-cycle chains).",
                 }),
+                "song_audio": ("AUDIO", {
+                    "tooltip": "Optional soundtrack/song AUDIO input. Only the chunks needed for the active cycles are encoded (never the whole track at once), guiding video rhythm/mood across cycles.",
+                }),
+                "audio_vae": ("VAE", {
+                    "tooltip": "MiniMax H3 Audio VAE, required only when song_audio is connected.",
+                }),
+                "song_start_seconds": ("FLOAT", {
+                    "default": 0.0, "min": 0.0, "max": 86400.0, "step": 0.05,
+                    "tooltip": "Start offset in seconds within song_audio aligned to frame 0 of the sequence.",
+                }),
+                "song_audio_denoise": ("FLOAT", {
+                    "default": 0.0, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider",
+                    "tooltip": "Denoise level on song_audio during normal cycles. 0.0 locks the exact song; 0.15-0.35 keeps the beat/melody while letting H3 blend subtle scene SFX.",
+                }),
+                "loop_audio_bridge": ("BOOLEAN", {
+                    "default": True,
+                    "tooltip": "With loop_all + song_audio, opens a wider free/ramped audio bridge on the final closing cycle so H3 can musically link the outgoing song tail back into its opening.",
+                }),
             },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
@@ -575,6 +838,11 @@ class H3FlowContinuationSampler:
         checkpoint_prefix="h3_flow_continuation/run",
         resume_state=None,
         previous_latent=None,
+        song_audio=None,
+        audio_vae=None,
+        song_start_seconds=0.0,
+        song_audio_denoise=0.0,
+        loop_audio_bridge=True,
         prompt=None,
         extra_pnginfo=None,
     ):
@@ -590,6 +858,8 @@ class H3FlowContinuationSampler:
             raise ValueError("H3 flow continuation requires a sigma schedule ending at 0.")
         if resume_state is not None and previous_latent is not None:
             raise ValueError("Connect either resume_state or previous_latent, not both.")
+        if song_audio is not None and audio_vae is None:
+            raise ValueError("Connect audio_vae (MiniMax H3 Audio VAE) when using song_audio.")
 
         video, audio = av_streams(latent_image)
         window = frame_count(video)
@@ -676,12 +946,43 @@ class H3FlowContinuationSampler:
         has_negative = kind == "cfg" and bool(guider.original_conds.get("negative")) and getattr(guider, "cfg", 1.0) != 1.0
         cache_text = (kind != "masked") and (not has_negative)
 
+        # Pre-encode ONLY the active song span needed for cycles [completed .. cycles) in bounded chunks
+        # before loading the DiT, avoiding both full-song OOMs and per-cycle VRAM thrashing.
+        song_latent = None
+        song_origin_tick = 0
+        song_end_tick = 0
+        if song_audio is not None and cycles > completed:
+            first_start_frame = (state["frames"] - context) if state is not None else 0
+            if external_seed_history:
+                total_end_frame = state["frames"] + cycles * (window - context)
+            elif loop_all and cycles > 1:
+                # On the closing cycle with loop_audio_bridge=True, the middle gap is free (no song needed past last_start + context).
+                last_start_frame = window + (cycles - 2) * (window - context) - context
+                total_end_frame = (last_start_frame + context) if loop_audio_bridge else (last_start_frame + closing_window)
+            else:
+                total_end_frame = window + (cycles - 1) * (window - context)
+            first_tick = audio_tick(first_start_frame)
+            last_tick = audio_tick(total_end_frame)
+            song_latent, song_origin_tick, song_end_tick = encode_song_span_chunked(
+                audio_vae, song_audio, first_tick, last_tick, start_seconds=song_start_seconds
+            )
+
         report = [
             f"Flow continuation ({solver}): window {window}f, context {context}f ({video_latent_t(context)}v latents), "
             f"locked {lock_frames}f ({lock_v}v), ramp {ramp_curve} [{ramp_start_denoise:.2f} -> {ramp_end_denoise:.2f}], "
             f"audio {audio_ramp_mode}, cycles {completed} -> {max(cycles, completed)}.",
             "Per-token Diffusion-Forcing ODE (no KSamplerX0Inpaint output averaging).",
         ]
+        if song_audio is not None:
+            if song_latent is not None:
+                cov_s = (song_end_tick - song_origin_tick) / 40.0
+                report.append(
+                    f"Song audio: start={song_start_seconds:.2f}s, chunk-encoded {song_end_tick - song_origin_tick} ticks "
+                    f"({cov_s:.2f}s) for active cycles, denoise={song_audio_denoise:.2f}, "
+                    f"loop_audio_bridge={'on' if loop_audio_bridge else 'off'}."
+                )
+            else:
+                report.append(f"Song audio: empty or past end at start={song_start_seconds:.2f}s; generating audio freely.")
 
         steps = sigmas.numel() - 1
         progress = comfy.utils.ProgressBar(max(0, cycles - completed) * steps)
@@ -735,6 +1036,26 @@ class H3FlowContinuationSampler:
                         )
                 else:
                     target = latent_image
+
+                if song_latent is not None:
+                    target = apply_song_audio_to_target(
+                        target,
+                        song_latent,
+                        song_origin_tick,
+                        song_end_tick,
+                        start,
+                        cycle_window,
+                        has_history=has_history,
+                        closing=closing,
+                        context=context,
+                        locked_frames=locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        song_audio_denoise=song_audio_denoise,
+                        loop_audio_bridge=loop_audio_bridge,
+                        plan=plan,
+                        suffix_plan=suffix_plan,
+                    )
 
                 prompt_choices = None
                 if scheduled:

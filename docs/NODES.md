@@ -343,6 +343,15 @@ completely unchanged.
   Guider**. Accepts `H3 FLF Continuation Schedule (Beta)` + `H3 FLF Motion
   Continuity (Beta)`, `resume_state`, or an optional standalone `previous_latent`
   for one-shot continuation from any existing H3 AV latent.
+- **Optional chunk-encoded `song_audio` input:** connect any `AUDIO` track plus
+  `audio_vae` (`MiniMax H3 Audio VAE`), `song_start_seconds`, and
+  `song_audio_denoise` (`0.0` locks the exact song for subtle audio-to-video
+  rhythmic sync; `0.15–0.35` blends subtle scene SFX). Only the active cycles'
+  audio span is sliced, resampled, and encoded in bounded `8s` chunks with a
+  `1s` causal lead-in — never encoding an entire long song at once. When
+  `loop_all` and `loop_audio_bridge` are enabled, the final closing cycle opens
+  a wider free/ramped audio bridge between the outer locked edges so H3 can
+  musically connect the track's outgoing tail back into its opening.
 
 ## H3 Continuation Sampler (Beta)
 
@@ -421,7 +430,10 @@ and cycles. Three images run **A -> B**, then **B -> C**. Connect `positive` to
 an H3 guider, `LATENT` to H3 Continuation Sampler, and `cycles` to its cycle input.
 No masks are required. Use the FL2VA model and its matching LoRA.
 
-- **re-anchor junction**, **shared prompt**, and **loop all** sit above the image sections.
+- **re-anchor junction**, **shared prompt**, **loop all**, and **Shared audio /
+  music prompt** sit above the image sections. Shared audio / music prompt
+  appends one common soundtrack/rhythm description to every transition prompt
+  (including `loop_prompt`) before Qwen encoding when non-empty.
   Shared prompt off keeps one motion box per transition. On shows one shared
   box above the images and applies its text to every pair; each pair still
   receives its own image-aware encoding. Both shared and individual drafts
