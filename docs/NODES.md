@@ -311,6 +311,26 @@ Connecting an upstream frame input disables seconds editing and updates the
 display after execution. This sets one window's length, not total continuation
 duration. Continuation still needs a window larger than its carried context.
 
+## H3 Continuation Audio Selector (Beta)
+
+**H3 Continuation Audio Selector (Beta)** (`H3ExperimentsContinuationAudioSelector`,
+under **MiniMax H3 Experiments / continuation**) automatically calculates the
+exact song duration needed for a continuation chain and slices your track
+before sampling (for `PreviewAudio`, lossless muxing, or direct input into
+`H3 Flow Continuation Sampler`'s `song_audio` at `song_start_seconds = 0`).
+
+- Connect **`cycles`** (and optionally **`LATENT`** to auto-read `window_frames`)
+  from **H3 FLF Continuation Schedule (Beta)**, plug in your song **`AUDIO`**,
+  match `context_frames` and `loop_all`, and type **`start_time`** in either
+  `MM:SS(.ms)` (`1:23.5`) or decimal seconds (`83.5`).
+- Leave **`end_time`** blank to auto-slice the exact total duration needed
+  (`window + (cycles - 1) * (window - context)`, or the exact trimmed loop
+  duration when `loop_all` is on), or enter an explicit `end_time` to cut the
+  song shorter so H3 freely continues the remaining audio.
+- Outputs the trimmed **`audio`**, total **`frames`**, **`seconds`**, snapped
+  **`context_frames`** (optional sync into the sampler), and a readable
+  **`report`**.
+
 ## H3 Flow Continuation Sampler (Beta)
 
 **H3 Flow Continuation Sampler (Beta)** (`H3ExperimentsFlowContinuationSampler`,

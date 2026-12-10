@@ -1,0 +1,97 @@
+import unittest
+
+import test_masked_guider as harness
+import torch
+
+import comfy.nested_tensor
+from comfy_extras.nodes_minimax_h3 import video_latent_t
+from h3_guider_test.sampling.continuation import audio_tick
+from h3_guider_test.timeline import audio_selector as mod
+
+
+class AudioSelectorTests(unittest.TestCase):
+    def setUp(self):
+        self.node = mod.H3ContinuationAudioSelector()
+        self.sr = 48000
+        # 120-second track
+        self.song = {"waveform": torch.linspace(-1.0, 1.0, self.sr * 120).view(1, 1, -1).repeat(1, 2, 1), "sample_rate": self.sr}
+
+    def latent(self, frames):
+        return {
+            "samples": comfy.nested_tensor.NestedTensor((
+                torch.zeros(1, 24, video_latent_t(frames), 4, 6),
+                torch.zeros(1, 32, 2, audio_tick(frames)),
+            ))
+        }
+
+    def test_registration_and_timecode_parsing(self):
+        self.assertIn("H3ExperimentsContinuationAudioSelector", harness.pack.NODE_CLASS_MAPPINGS)
+        self.assertEqual(
+            harness.pack.NODE_DISPLAY_NAME_MAPPINGS["H3ExperimentsContinuationAudioSelector"],
+            "H3 Continuation Audio Selector (Beta)",
+        )
+        self.assertAlmostEqual(mod.parse_time_seconds("0:00"), 0.0)
+        self.assertAlmostEqual(mod.parse_time_seconds("42.5"), 42.5)
+        self.assertAlmostEqual(mod.parse_time_seconds("1:23.5"), 83.5)
+        self.assertAlmostEqual(mod.parse_time_seconds("1:02:03.25"), 3723.25)
+        self.assertIsNone(mod.parse_time_seconds("", allow_blank=True))
+        with self.assertRaises(ValueError):
+            mod.parse_time_seconds("1:65")
+        with self.assertRaises(ValueError):
+            mod.parse_time_seconds("-5")
+
+    def test_auto_duration_from_latent_and_cycles_linear_and_loop(self):
+        # Linear: 7 cycles @ 90f window (read from latent_image!), 22f context -> 90 + 6*68 = 498 frames = 20.75s
+        sliced, frames, secs, ctx, report = self.node.select(
+            self.song, cycles=7, window_frames=56, context_frames=22,
+            start_time="0:30", end_time="", loop_all=False, latent_image=self.latent(90),
+        )
+        self.assertEqual(frames, 498)
+        self.assertEqual(ctx, 22)
+        self.assertAlmostEqual(secs, 498 / 24.0, places=4)
+        self.assertEqual(sliced["waveform"].shape[-1], round(498 / 24.0 * self.sr))
+        self.assertIn("0:30.00 -> 0:50.75", report)
+
+        # Loop: 8 cycles @ 90f window, 22f context -> trimmed loop = 544 frames = 22.6667s
+        sliced_loop, l_frames, l_secs, l_ctx, _ = self.node.select(
+            self.song, cycles=8, window_frames=90, context_frames=22,
+            start_time="1:00.5", end_time="", loop_all=True,
+        )
+        self.assertEqual(l_frames, 544)
+        self.assertEqual(l_ctx, 22)
+        self.assertAlmostEqual(l_secs, 544 / 24.0, places=4)
+        self.assertEqual(sliced_loop["waveform"].shape[-1], round(544 / 24.0 * self.sr))
+
+        # Loop @ 73f window, 22f context, 8 cycles -> 408 frames = 17.00s exactly
+        _, f73, s73, _, _ = self.node.select(
+            self.song, cycles=8, window_frames=73, context_frames=22,
+            start_time="0", loop_all=True,
+        )
+        self.assertEqual(f73, 408)
+        self.assertAlmostEqual(s73, 17.0, places=4)
+
+    def test_optional_end_time_cap_and_short_track_handling(self):
+        # Cap at 10s when continuation wants 20.75s
+        sliced, frames, secs, _, report = self.node.select(
+            self.song, cycles=7, window_frames=90, context_frames=22,
+            start_time="0:20", end_time="0:30", loop_all=False,
+        )
+        self.assertEqual(frames, 498)
+        self.assertAlmostEqual(secs, 10.0, places=4)
+        self.assertIn("capped by end_time", report)
+
+        # Start near end of 120s track (only 5s left)
+        sliced_short, _, secs_short, _, report_short = self.node.select(
+            self.song, cycles=7, window_frames=90, context_frames=22,
+            start_time="1:55", end_time="", loop_all=False,
+        )
+        self.assertAlmostEqual(secs_short, 5.0, places=4)
+        self.assertIn("track ended at", report_short)
+
+        # Past end of track raises clearly
+        with self.assertRaises(ValueError):
+            self.node.select(self.song, cycles=2, window_frames=90, context_frames=22, start_time="2:05")
+
+
+if __name__ == "__main__":
+    unittest.main()

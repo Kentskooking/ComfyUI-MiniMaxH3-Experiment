@@ -33,6 +33,7 @@ from .timeline.virtual_head_start import H3VirtualHeadStart
 from .timeline.timeline_offset import H3GeneratedTimelineOffset
 from .timeline.video_length import MiniMaxVideoLength
 from .timeline.loop_output import H3LoopOutputTrim
+from .timeline.audio_selector import H3ContinuationAudioSelector
 
 WEB_DIRECTORY = "./web"
 
@@ -80,6 +81,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsGeneratedTimelineOffset": H3GeneratedTimelineOffset,
     "H3ExperimentsVideoLength": MiniMaxVideoLength,
     "H3ExperimentsLoopOutputTrim": H3LoopOutputTrim,
+    "H3ExperimentsContinuationAudioSelector": H3ContinuationAudioSelector,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsSegmentChainSampler": "H3 Segment Chain Sampler (Beta)",
@@ -125,6 +127,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsGeneratedTimelineOffset": "H3 Generated Timeline Forward Offset (Beta)",
     "H3ExperimentsVideoLength": "Minimax Video Length",
     "H3ExperimentsLoopOutputTrim": "H3 Loop Output Trim (Beta)",
+    "H3ExperimentsContinuationAudioSelector": "H3 Continuation Audio Selector (Beta)",
 }
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

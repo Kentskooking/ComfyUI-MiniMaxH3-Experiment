@@ -1,0 +1,178 @@
+import math
+import re
+
+import torch
+
+from comfy_extras.nodes_minimax_h3 import FPS
+from ..sampling.continuation import av_streams, frame_count
+from ..sampling.flow_continuation import fit_flow_context
+
+
+_TIMECODE_RE = re.compile(r"^\s*(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)\s*$")
+
+
+def parse_time_seconds(text, *, allow_blank=False, label="time"):
+    """Parse decimal seconds ('42.5') or timecode ('1:23.5', '0:01:23.5') into float seconds."""
+    if text is None or str(text).strip() == "":
+        if allow_blank:
+            return None
+        return 0.0
+    raw = str(text).strip()
+    m = _TIMECODE_RE.match(raw)
+    if m:
+        hours = int(m.group(1)) if m.group(1) is not None else 0
+        minutes = int(m.group(2))
+        seconds = float(m.group(3))
+        if minutes >= 60 or seconds >= 60.0:
+            raise ValueError(f"{label} '{raw}' has out-of-range minutes or seconds.")
+        return hours * 3600.0 + minutes * 60.0 + seconds
+    try:
+        val = float(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid {label} '{raw}'. Use decimal seconds (e.g. '42.5') or MM:SS(.ms) (e.g. '1:23.5')."
+        ) from exc
+    if not math.isfinite(val) or val < 0.0:
+        raise ValueError(f"{label} must be a non-negative number, got '{raw}'.")
+    return val
+
+
+def format_timecode(seconds):
+    seconds = max(0.0, float(seconds))
+    total_mins, rem = divmod(seconds, 60.0)
+    hours, mins = divmod(int(total_mins), 60)
+    if hours > 0:
+        return f"{hours}:{mins:02d}:{rem:05.2f}"
+    return f"{mins}:{rem:05.2f}"
+
+
+def continuation_total_frames(window_frames, cycles, context_frames, loop_all=False):
+    """Exact final output frame count (and snapped context) for a flow continuation chain."""
+    window = int(window_frames)
+    cycles = int(cycles)
+    if window < 5 or (window - 5) % 17 != 0:
+        raise ValueError(f"window_frames must be on H3's 5 + 17*n grid (e.g. 56, 73, 90, 107), got {window}.")
+    if cycles < 1:
+        raise ValueError("cycles must be at least 1.")
+    if cycles == 1 and not loop_all:
+        return window, min(int(context_frames), window)
+    context = fit_flow_context(context_frames, window)
+    if loop_all:
+        if cycles < 2:
+            raise ValueError("loop_all requires at least 2 cycles.")
+        closing_window = max(window, 2 * context + 29)
+        raw_frames = window + (cycles - 2) * (window - context) + (closing_window - context)
+        # H3 Loop Output Trim removes the duplicate opening context, matching the non-repeated song span.
+        return raw_frames - context, context
+    return window + (cycles - 1) * (window - context), context
+
+
+class H3ContinuationAudioSelector:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "audio": ("AUDIO", {
+                    "tooltip": "Full song or soundtrack AUDIO input.",
+                }),
+                "cycles": ("INT", {
+                    "default": 2, "min": 1, "max": 1000,
+                    "tooltip": "Connect directly from H3 FLF Continuation Schedule's cycles output.",
+                }),
+                "window_frames": ("INT", {
+                    "default": 90, "min": 5, "max": 3600, "step": 17,
+                    "tooltip": "Per-cycle window length (5 + 17*n). Automatically overridden when latent_image is connected from H3 FLF Continuation Schedule.",
+                }),
+                "context_frames": ("INT", {
+                    "default": 22, "min": 5, "max": 9999, "step": 17,
+                    "tooltip": "Carried overlap matching H3 Flow Continuation Sampler (5, 22, 39, ...).",
+                }),
+                "start_time": ("STRING", {
+                    "default": "0:00",
+                    "tooltip": "Start position in the song: accepts MM:SS(.ms) like '1:23.5' or decimal seconds like '83.5'.",
+                }),
+            },
+            "optional": {
+                "end_time": ("STRING", {
+                    "default": "",
+                    "tooltip": "Optional explicit end time ('MM:SS.ms' or seconds). Leave blank to auto-calculate exact needed song duration from cycles, window, and context.",
+                }),
+                "loop_all": ("BOOLEAN", {
+                    "default": False,
+                    "tooltip": "Match H3 FLF Continuation Schedule's loop_all toggle so duration reflects the trimmed loop length.",
+                }),
+                "latent_image": ("LATENT", {
+                    "tooltip": "Optional LATENT from H3 FLF Continuation Schedule; when connected, window_frames is read automatically from its video tensor.",
+                }),
+            },
+        }
+
+    RETURN_TYPES = ("AUDIO", "INT", "FLOAT", "INT", "STRING")
+    RETURN_NAMES = ("audio", "frames", "seconds", "context_frames", "report")
+    FUNCTION = "select"
+    CATEGORY = "MiniMax H3 Experiments/continuation"
+    DESCRIPTION = (
+        "Auto-slices a song to the exact duration needed by H3 Flow Continuation Sampler from "
+        "H3 FLF Continuation Schedule's cycles (and optional LATENT). Supports MM:SS.ms or decimal "
+        "seconds, optional explicit end_time cap, and direct preview/lossless muxing."
+    )
+
+    def select(
+        self,
+        audio,
+        cycles=2,
+        window_frames=90,
+        context_frames=22,
+        start_time="0:00",
+        end_time="",
+        loop_all=False,
+        latent_image=None,
+    ):
+        if latent_image is not None:
+            video, _ = av_streams(latent_image)
+            window = frame_count(video)
+        else:
+            window = int(window_frames)
+
+        total_frames, snapped_context = continuation_total_frames(window, cycles, context_frames, loop_all=loop_all)
+        auto_duration = total_frames / float(FPS)
+
+        start_s = parse_time_seconds(start_time, allow_blank=False, label="start_time")
+        end_s = parse_time_seconds(end_time, allow_blank=True, label="end_time")
+
+        waveform = audio["waveform"]
+        sample_rate = int(audio["sample_rate"])
+        if waveform.ndim != 3 or sample_rate <= 0:
+            raise ValueError("Expected AUDIO dict with waveform [B, C, L] and positive sample_rate.")
+        track_samples = int(waveform.shape[-1])
+        track_seconds = track_samples / float(sample_rate)
+
+        if end_s is not None:
+            if end_s <= start_s:
+                raise ValueError(f"end_time ({end_s:.2f}s) must be greater than start_time ({start_s:.2f}s).")
+            target_end_s = min(end_s, start_s + auto_duration)
+            mode = "capped by end_time" if end_s < start_s + auto_duration else "auto-fitted within end_time"
+        else:
+            target_end_s = start_s + auto_duration
+            mode = "auto-calculated"
+
+        start_sample = min(round(start_s * sample_rate), track_samples)
+        end_sample = min(round(target_end_s * sample_rate), track_samples)
+        if end_sample <= start_sample:
+            raise ValueError(
+                f"start_time {format_timecode(start_s)} is at or past the end of the audio track ({format_timecode(track_seconds)})."
+            )
+
+        sliced = waveform[..., start_sample:end_sample].clone()
+        actual_seconds = sliced.shape[-1] / float(sample_rate)
+        clipped_note = ""
+        if target_end_s > track_seconds + 1e-3:
+            clipped_note = f" (track ended at {format_timecode(track_seconds)}; sampler will freely continue remaining {target_end_s - track_seconds:.2f}s)"
+
+        report = (
+            f"Selected {format_timecode(start_s)} -> {format_timecode(start_s + actual_seconds)} "
+            f"({actual_seconds:.2f}s, {mode}{clipped_note}).\n"
+            f"Continuation plan: {total_frames} frames ({auto_duration:.2f}s @ 24 fps) — "
+            f"{cycles} cycles, {window}f window, {snapped_context}f context, loop_all={loop_all}."
+        )
+        return ({"waveform": sliced, "sample_rate": sample_rate}, total_frames, float(actual_seconds), snapped_context, report)

@@ -147,6 +147,10 @@ entry point. Node schemas and their nearby implementation stay together.
 - [`loop_output.py`](../timeline/loop_output.py): removes the recorded opening
   overlap from decoded video/audio, once. Keep this after native decoders;
   cropping that overlap in latent space breaks their full-window frame grid.
+- [`audio_selector.py`](../timeline/audio_selector.py): `H3ExperimentsContinuationAudioSelector`
+  auto-calculates continuation/loop duration from `cycles`, `window_frames` (or
+  connected H3 `LATENT`), `context_frames`, and `loop_all`, slicing `AUDIO`
+  from `start_time` (`MM:SS.ms` or decimal seconds) with optional `end_time` cap.
 
 Masks flow from `masks/` through ComfyUI's Conditioning Set Mask into the guider.
 The continuation sampler selects each cycle's mask window. The `composite_mask`
