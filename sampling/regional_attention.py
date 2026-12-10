@@ -91,7 +91,7 @@ class RegionalRouting:
             spare = max(0, comfy.model_management.get_free_memory(device) - comfy.model_management.minimum_inference_memory())
             self.cache_limit = min(self.cache_limit, int(spare // 4))
 
-    def bind(self, layout):
+    def bind_layout(self, layout):
         if self.spans is not None:
             return
         self.spans = []
@@ -154,7 +154,7 @@ class RegionalRouting:
         self.cache_hits = 0
 
     def attention(self, original, q, k, v, heads, *, preferred, transformer_options, **kwargs):
-        self.bind(transformer_options["minimax_h3_layout"])
+        self.bind_layout(transformer_options["minimax_h3_layout"])
         options = transformer_options.copy()
         options.pop("optimized_attention_override", None)
         kwargs.pop("_inside_attn_wrapper", None)

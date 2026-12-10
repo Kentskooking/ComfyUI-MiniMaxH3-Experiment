@@ -30,7 +30,7 @@ class RegionalInteractionTests(unittest.TestCase):
                                    torch.device("cpu"), mask_space, chunk, interaction)
         layout = PackedLayout(sum(lengths), video_shape[2], (video_shape[3] + 1) // 2 * 2,
                               (video_shape[4] + 1) // 2 * 2, 3, keyframes=joined[0][1]["minimax_keyframes"])
-        route.bind(layout)
+        route.bind_layout(layout)
         return route, layout
 
     def test_one_is_exact_original_routing_and_original_schema_is_unchanged(self):

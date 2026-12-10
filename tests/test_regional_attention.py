@@ -47,7 +47,7 @@ class RegionalAttentionTests(unittest.TestCase):
         route = RegionalRouting([c[1] for c in conditions], lengths, owners, video_shape, torch.device("cpu"), mask_space, chunk)
         layout = PackedLayout(sum(lengths), video_shape[2], (video_shape[3] + 1) // 2 * 2,
                               (video_shape[4] + 1) // 2 * 2, 3, keyframes=merged[0][1]["minimax_keyframes"])
-        route.bind(layout)
+        route.bind_layout(layout)
         return route, layout
 
     def five_conditions(self):
