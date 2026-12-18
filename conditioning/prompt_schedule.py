@@ -18,6 +18,21 @@ def prompt_index(cycle, cycles, count, distribution):
     raise ValueError("Prompt distribution must be per_cycle or spread.")
 
 
+def frame_chain_cycle_windows(schedule, cycles):
+    """Per-cycle window list for a frame_chain schedule, or None when it has no per-pair lengths.
+    The closing loop_all cycle returns None (the sampler derives its expanded closing window)."""
+    windows = schedule.get("windows")
+    if not windows:
+        return None
+    loop_all = schedule.get("loop_all", False)
+    last = len(schedule["entries"]) - (2 if loop_all else 1)
+    out = []
+    for cycle in range(cycles):
+        closing = loop_all and cycle == cycles - 1
+        out.append(None if closing else int(windows[min(cycle, last)]))
+    return out
+
+
 def visual_prefix_length(tags):
     visual_indices = (tags.reshape(-1) == 0).nonzero().flatten()
     return visual_indices[-1].item() + 1 if visual_indices.numel() else 0
@@ -146,15 +161,20 @@ def prepare_prompt_blends(sources, cycles, window, context):
             entries = []
             inset = schedule.get("endpoint_inset_frames", 0)
             skip_fourth = schedule.get("skip_every_fourth_image", False)
+            loop_all = schedule.get("loop_all", False)
+            cycle_windows = frame_chain_cycle_windows(schedule, cycles)
+            start = 0
             for cycle in range(cycles):
-                closing = schedule.get("loop_all", False) and cycle == cycles - 1
-                last = len(schedule["entries"]) - (2 if schedule.get("loop_all") else 1)
+                closing = loop_all and cycle == cycles - 1
+                last = len(schedule["entries"]) - (2 if loop_all else 1)
                 entry = len(schedule["entries"]) - 1 if closing else min(cycle, last)
                 embedding, metadata = schedule["entries"][entry]
-                start = cycle * (window - context)
+                cycle_window = cycle_windows[cycle] if cycle_windows else window
+                if cycle_window is None:
+                    cycle_window = window
                 first_inset = 0 if skip_fourth and (entry + 1) % 4 == 0 else inset
                 last_inset = 0 if skip_fourth and (entry + 2) % 4 == 0 else inset
-                positions = (start + context - 1 - first_inset if cycle else 0, start + window - 1 - last_inset)
+                positions = (start + context - 1 - first_inset if cycle else 0, start + cycle_window - 1 - last_inset)
                 anchors = [{**anchor, "resolved_frame_index": position}
                            for anchor, position in zip(metadata["minimax_keyframes"], positions)]
                 if cycle and not schedule.get("reanchor_junction", True):
@@ -162,6 +182,7 @@ def prepare_prompt_blends(sources, cycles, window, context):
                 if closing:
                     anchors = []
                 entries.append([embedding, {**metadata, "minimax_keyframes": anchors}])
+                start += cycle_window - context
             prepared.append({**source, SCHEDULE_KEY: {**schedule, "cycle_entries": entries}})
             continue
         mode, strength = schedule.get("blend_mode", "none"), schedule.get("blend_strength", 1.)

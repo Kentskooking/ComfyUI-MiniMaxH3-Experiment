@@ -438,6 +438,32 @@ class FLFChainTests(unittest.TestCase):
         self.assertEqual(state["frames"], 90)
         self.assertIn("3 [FLF anchors 72, 89]", report)
 
+    def test_per_pair_lengths_drive_windows_and_cumulative_anchor_positions(self):
+        fields = {
+            "image_count": "3",
+            "images": {f"image_{i + 1}": img for i, img in enumerate(self.images)},
+            "prompt_1": "motion 1", "prompt_2": "motion 2",
+            "length_1": 73, "length_2": 90,
+        }
+        positive, latent, cycles = H3FLFContinuationSchedule.execute(
+            self.clip, self.vae, 96, 64, 56, fields).result
+        schedule = positive[0][1][SCHEDULE_KEY]
+        self.assertEqual(schedule["windows"], [73, 90])
+        self.assertEqual(c.video_latent_t(73), latent["samples"].tensors[0].shape[2])
+        self.assertEqual([k["resolved_frame_index"] for k in schedule["entries"][0][1]["minimax_keyframes"]], [0, 72])
+        self.assertEqual([k["resolved_frame_index"] for k in schedule["entries"][1][1]["minimax_keyframes"]], [0, 89])
+        prepared = prepare_prompt_blends([positive[0][1]], 2, 73, 22)[0]
+        entries = prepared[SCHEDULE_KEY]["cycle_entries"]
+        self.assertEqual([a["resolved_frame_index"] for a in entries[0][1]["minimax_keyframes"]], [0, 72])
+        # Cycle 2 starts at 73 - 22 = 51; its 90f window anchors the next still at 51 + 89 = 140.
+        self.assertEqual([a["resolved_frame_index"] for a in entries[1][1]["minimax_keyframes"]], [72, 140])
+        # Off-grid values snap up to the 5+17k grid; 0 keeps the base length.
+        snapped, _, _ = H3FLFContinuationSchedule.execute(
+            self.clip, self.vae, 96, 64, 56, {**fields, "length_1": 70, "length_2": 0}).result
+        self.assertEqual(snapped[0][1][SCHEDULE_KEY]["windows"], [73, 56])
+        # Omitting the per-pair lengths keeps the uniform schedule shape (no "windows" key).
+        uniform, _, _ = self.chain()
+        self.assertNotIn("windows", uniform[0][1][SCHEDULE_KEY])
 
 if __name__ == "__main__":
     torch.set_num_threads(2)

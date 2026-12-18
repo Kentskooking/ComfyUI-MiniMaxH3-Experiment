@@ -10,7 +10,9 @@ await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64
 
 const names = count => ["width", "height", "length", "image_count",
     ...Array.from({length: count - 1}, (_, i) => `image_count.prompt_${i + 1}`),
-    "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt",
+    "image_count.reanchor_junction",
+    ...Array.from({length: count - 1}, (_, i) => `image_count.length_${i + 1}`),
+    "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt",
     "shared_audio_prompt", "trigger_word"];
 const widget = (name, value) => ({name, value, callback() {}, setValue(value) {this.value = value; this.callback(value);}});
 
@@ -131,4 +133,42 @@ test("wired prompt slots serialize empty so bypassed upstream nodes never leak h
     // Disconnecting restores the visible draft value on serializeValue.
     node.inputs.find(i => i.name === "image_count.prompt_1").link = null;
     assert.equal(field(node, "image_count.prompt_1").serializeValue(), "stale hidden text");
+});
+
+test("per-transition length widgets follow sections, survive count changes and legacy loads", async () => {
+    const node = new Chain();
+    field(node, "image_count.length_1").setValue(73);
+    field(node, "image_count.length_2").setValue(90);
+    const header = node.widgets.findIndex(w => w.name === "h3_flf_image_1");
+    assert.equal(node.widgets[header + 1].name, "image_count.prompt_1");
+    assert.equal(node.widgets[header + 2].name, "image_count.length_1");
+    assert.equal(node.widgets[header + 3].name, "h3_flf_image_2");
+    const info = {};
+    node.onSerialize(info);
+    assert.equal(info.widgets_values[7], 73);
+    assert.equal(info.widgets_values[8], 90);
+    const restored = new Chain();
+    restored.configure(info);
+    await new Promise(resolve => queueMicrotask(resolve));
+    assert.equal(field(restored, "image_count.length_1").value, 73);
+    assert.equal(field(restored, "image_count.length_2").value, 90);
+    // Legacy arrays without length slots keep shared/loop/audio fields aligned.
+    field(node, "shared_prompt").setValue(true);
+    field(node, "shared_prompt_text").setValue("shared draft");
+    field(node, "trigger_word").setValue("AnimateDiff, ");
+    node.onSerialize(info);
+    const legacyValues = [...info.widgets_values];
+    legacyValues.splice(7, 2);
+    const legacy = new Chain();
+    legacy.configure({widgets_values: legacyValues});
+    await new Promise(resolve => queueMicrotask(resolve));
+    assert.equal(field(legacy, "image_count.length_1").value, 0);
+    assert.equal(field(legacy, "shared_prompt").value, true);
+    assert.equal(field(legacy, "shared_prompt_text").value, "shared draft");
+    assert.equal(field(legacy, "trigger_word").value, "AnimateDiff, ");
+    // Count changes keep the surviving per-transition lengths.
+    field(node, "image_count").setValue("4");
+    await new Promise(resolve => queueMicrotask(resolve));
+    assert.equal(field(node, "image_count.length_1").value, 73);
+    assert.equal(field(node, "image_count.length_2").value, 90);
 });

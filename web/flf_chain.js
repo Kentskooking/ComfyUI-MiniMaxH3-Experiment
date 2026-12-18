@@ -1,17 +1,20 @@
 import { app } from "../../scripts/app.js";
 
 const promptName = /^(image_count\.prompt_\d+|loop_prompt)$/;
+const lengthName = /^image_count\.length_\d+$/;
 
 function widgetNames(count) {
     return ["width", "height", "length", "image_count",
         ...Array.from({ length: count - 1 }, (_, i) => `image_count.prompt_${i + 1}`),
-        "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt",
+        "image_count.reanchor_junction",
+        ...Array.from({ length: count - 1 }, (_, i) => `image_count.length_${i + 1}`),
+        "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt",
         "shared_audio_prompt", "trigger_word"];
 }
 
 function rememberPrompts(node) {
     const saved = node.properties.h3_flf_prompts ??= {};
-    for (const widget of node.widgets.filter(widget => promptName.test(widget.name))) {
+    for (const widget of node.widgets.filter(widget => promptName.test(widget.name) || lengthName.test(widget.name))) {
         saved[widget.name] = widget.value;
     }
 }
@@ -54,7 +57,8 @@ function rebuildSections(node) {
     const count = Number(node.widgets.find(widget => widget.name === "image_count").value);
     const controls = [reanchor, shared, loop, triggerWord, sharedText, sharedAudio].filter(Boolean);
     const prompts = node.widgets.filter(widget => promptName.test(widget.name));
-    node.widgets = node.widgets.filter(widget => !controls.includes(widget) && !prompts.includes(widget));
+    const lengths = node.widgets.filter(widget => lengthName.test(widget.name));
+    node.widgets = node.widgets.filter(widget => !controls.includes(widget) && !prompts.includes(widget) && !lengths.includes(widget));
     node.widgets.push(...controls);
     for (let index = 1; index <= count; index++) {
         const prompt = prompts.find(widget => widget.name === (index === count ? "loop_prompt" : `image_count.prompt_${index}`));
@@ -94,6 +98,26 @@ function rebuildSections(node) {
         };
         node.widgets.push(header);
         if (prompt) node.widgets.push(prompt);
+        const length = index < count ? lengths.find(widget => widget.name === `image_count.length_${index}`) : null;
+        if (length) {
+            if (Object.hasOwn(saved, length.name)) length.value = saved[length.name];
+            if (!length.h3FLFCallback) {
+                const callback = length.callback;
+                length.callback = function (value) {
+                    node.properties.h3_flf_prompts[length.name] = value;
+                    return callback?.apply(this, arguments);
+                };
+                length.h3FLFCallback = true;
+            }
+            if (!length.h3FLFSerialize) {
+                length.serializeValue = () => {
+                    const slot = node.inputs?.find(input => input.name === length.name);
+                    return slot?.link != null ? 0 : length.value;
+                };
+                length.h3FLFSerialize = true;
+            }
+            node.widgets.push(length);
+        }
     }
     node.widgets_start_y = 80;
     node.setSize([Math.max(520, node.size[0]), node.computeSize()[1]]);
@@ -133,7 +157,15 @@ app.registerExtension({
         const restore = nodeType.prototype.configure;
         nodeType.prototype.configure = function (info) {
             // DynamicCombo restores positional values in schema order, not visual order.
-            const names = widgetNames(Number(this.widgets.find(widget => widget.name === "image_count").value));
+            const count = Number(this.widgets.find(widget => widget.name === "image_count").value);
+            const names = widgetNames(count);
+            const legacy = names.length - (count - 1);
+            if (Array.isArray(info.widgets_values) && (info.widgets_values.length === legacy || info.widgets_values.length === legacy - 1)) {
+                // Older workflows have no per-transition length slots: insert the 0 defaults after reanchor_junction.
+                const values = [...info.widgets_values];
+                values.splice(count + 4, 0, ...Array(Math.max(0, count - 1)).fill(0));
+                info = {...info, widgets_values: values};
+            }
             this.widgets = names.map(name => this.widgets.find(widget => widget.name === name)).filter(Boolean);
             return restore.call(this, info);
         };

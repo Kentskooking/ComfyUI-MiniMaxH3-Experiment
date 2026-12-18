@@ -275,6 +275,62 @@ class FlowContinuationTests(unittest.TestCase):
             self.assertEqual((cw - 5) % 17, 0)
             self.assertGreaterEqual(cw - 2 * ctx, win - ctx)
 
+    def test_variable_per_cycle_windows_run_and_resume(self):
+        cond0_emb, cond0_meta = self.unmasked_cond(0)
+        a0 = torch.randn(1, 24, 1, 4, 6)
+        a1 = torch.randn(1, 24, 1, 4, 6)
+        entries = [
+            [cond0_emb, {**cond0_meta, "minimax_keyframes": [
+                {"resolved_frame_index": 0, "latent": a0},
+                {"resolved_frame_index": 72, "latent": a1},
+            ]}],
+            [cond0_emb, {**cond0_meta, "minimax_keyframes": [
+                {"resolved_frame_index": 0, "latent": a1},
+                {"resolved_frame_index": 89, "latent": a0},
+            ]}],
+        ]
+        sched_cond = [[cond0_emb, {**cond0_meta, SCHEDULE_KEY: {
+            "distribution": "per_cycle",
+            "entries": entries,
+            "frame_chain": True,
+            "reanchor_junction": False,
+            "windows": [73, 90],
+        }}]]
+        guider = self.basic_guider(sched_cond)
+        seen = []
+
+        def observe(executor, x, timestep, context, transformer_options, **kwargs):
+            seen.append(tuple(anchor["resolved_frame_index"] for anchor in kwargs["minimax_payload"]["keyframes"]))
+            return executor(x, timestep, context, transformer_options, **kwargs)
+
+        guider.model_patcher.add_wrapper_with_key(WrappersMP.DIFFUSION_MODEL, "test_var_windows", observe)
+        settings = dict(context_frames=22, locked_frames=5, ramp_curve="cosine",
+                        ramp_start_denoise=0.15, ramp_end_denoise=0.90,
+                        audio_ramp_mode="match_video", solver="euler")
+        out, state, report = self.node.sample(
+            self.noise, guider, self.sigmas, self.latent(73), cycles=2, save_checkpoints=False, **settings)
+        # 73 + (90 - 22) = 141 frames
+        self.assertEqual(state["frames"], 141)
+        self.assertEqual(state["cycle_windows"], [73, 90])
+        v, a = out["samples"].unbind()
+        self.assertEqual(v.shape[2], video_latent_t(141))
+        self.assertEqual(a.shape[-1], c.audio_tick(141))
+        self.assertIn("Per-cycle windows: 73f, 90f.", report)
+        self.assertEqual(set(seen), {(0, 72), (140,)})
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("folder_paths.get_output_directory", return_value=tmp):
+                self.node.sample(
+                    self.noise, guider, self.sigmas, self.latent(73), cycles=1,
+                    save_checkpoints=True, checkpoint_prefix="flow_ckpt/varlen", **settings)
+                ckpt_path = next(Path(tmp).rglob("*_cycle0001.safetensors"))
+                loaded = c.H3LoadContinuationState().load(str(ckpt_path))[0]
+                resumed, state2, _ = self.node.sample(
+                    self.noise, guider, self.sigmas, self.latent(73), cycles=2,
+                    save_checkpoints=False, resume_state=loaded, **settings)
+                self.assertEqual(state2["frames"], 141)
+                for a_t, b_t in zip(out["samples"].unbind(), resumed["samples"].unbind()):
+                    torch.testing.assert_close(a_t, b_t, rtol=1e-5, atol=1e-5)
+
     def test_standalone_previous_latent_preserves_window_local_keyframe_and_stitches(self):
         seen_t = []
 

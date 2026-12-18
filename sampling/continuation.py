@@ -342,11 +342,17 @@ def validate_state(state):
     video, audio = av_streams(state["latent"])
     if frame_count(video) != state["frames"] or audio.shape[-1] != audio_tick(state["frames"]):
         raise ValueError("H3 checkpoint tensor lengths do not match its saved timeline.")
-    expected = state["window_frames"] + (state["completed_cycles"] - 1) * (state["window_frames"] - state["context_frames"])
-    if state.get("loop_closed"):
-        expected += state["loop_window_frames"] - state["window_frames"]
-        if state["loop_trim_frames"] != state["context_frames"]:
-            raise ValueError("H3 loop checkpoint has an invalid opening overlap.")
+    cycle_windows = state.get("cycle_windows")
+    if cycle_windows:
+        if len(cycle_windows) != state["completed_cycles"]:
+            raise ValueError("H3 checkpoint cycle window count does not match its completed cycles.")
+        expected = cycle_windows[0] + sum(w - state["context_frames"] for w in cycle_windows[1:])
+    else:
+        expected = state["window_frames"] + (state["completed_cycles"] - 1) * (state["window_frames"] - state["context_frames"])
+        if state.get("loop_closed"):
+            expected += state["loop_window_frames"] - state["window_frames"]
+    if state.get("loop_closed") and state["loop_trim_frames"] != state["context_frames"]:
+        raise ValueError("H3 loop checkpoint has an invalid opening overlap.")
     if state["completed_cycles"] < 1 or expected != state["frames"]:
         raise ValueError("H3 checkpoint cycle count does not match its saved timeline.")
 

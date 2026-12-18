@@ -1,5 +1,5 @@
 from comfy_api.latest import io
-from comfy_extras.nodes_minimax_h3 import _empty_av_latent, _resize
+from comfy_extras.nodes_minimax_h3 import _empty_av_latent, _resize, align_frame_count
 
 from .prompt_schedule import SCHEDULE_KEY
 
@@ -74,6 +74,11 @@ class H3FLFContinuationSchedule(io.ComfyNode):
             fields.append(io.Boolean.Input("reanchor_junction", default=False, optional=True,
                 display_name="re-anchor junction",
                 tooltip="On keeps the original shared-image VAE anchor. Off uses carried latents plus only the next endpoint anchor from cycle 2 onward. Qwen image/text context and the protected AV overlap stay unchanged."))
+            fields.extend(io.Int.Input(f"length_{i}", default=0, min=0, max=3600, step=1,
+                optional=True, display_name="Length (frames)",
+                tooltip=f"Frames for the transition from image {i} to image {i + 1}. 0 = use the main length. "
+                        f"Snapped up to H3's 5+17k grid (73, 90, 107, 124...). The first transition's length sizes the latent template.")
+                for i in range(1, count))
             options.append(io.DynamicCombo.Option(str(count), fields))
         return io.Schema(
             node_id="H3ExperimentsFLFContinuationSchedule",
@@ -114,7 +119,12 @@ class H3FLFContinuationSchedule(io.ComfyNode):
     def execute(cls, clip, vae, width, height, length, image_count, shared_prompt=False, shared_prompt_text="",
                 loop_all=False, loop_prompt="", shared_audio_prompt="", trigger_word=""):
         count = int(image_count["image_count"])
-        latent, frames = _empty_av_latent(width, height, length)
+        base_frames = align_frame_count(max(5, length))
+        pair_lengths = [int(image_count.get(f"length_{i}", 0) or 0) for i in range(1, count)]
+        windows = None
+        if any(pair_lengths):
+            windows = [align_frame_count(max(5, value)) if value > 0 else base_frames for value in pair_lengths]
+        latent, frames = _empty_av_latent(width, height, windows[0] if windows else length)
         images, anchors = [], []
         for index in range(1, count + 1):
             # Keep native first/follower crops, then reuse each shared image unchanged.
@@ -150,12 +160,15 @@ class H3FLFContinuationSchedule(io.ComfyNode):
             if len(result) != 1:
                 raise ValueError("H3 FLF continuation needs one encoding per transition, without CLIP timestep hooks.")
             context, metadata = result[0]
+            window_frames = windows[index] if windows and index < len(windows) else frames
             entries.append([context, {**metadata, "minimax_keyframes": [
                 {"resolved_frame_index": 0, "latent": anchors[index]},
-                {"resolved_frame_index": frames - 1, "latent": anchors[following]},
+                {"resolved_frame_index": window_frames - 1, "latent": anchors[following]},
             ]}])
         context, metadata = entries[0]
         schedule = {"distribution": "per_cycle", "entries": entries, "frame_chain": True}
+        if windows:
+            schedule["windows"] = windows
         if loop_all:
             schedule["loop_all"] = True
         if not image_count.get("reanchor_junction", True):

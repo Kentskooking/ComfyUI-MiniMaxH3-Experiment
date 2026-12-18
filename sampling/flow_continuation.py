@@ -25,7 +25,12 @@ from comfy.ldm.minimax.model import (
 from comfy.patcher_extension import WrappersMP
 from comfy_extras.nodes_minimax_h3 import FPS, video_latent_t
 
-from ..conditioning.prompt_schedule import SCHEDULE_KEY, prepare_prompt_blends, select_prompts
+from ..conditioning.prompt_schedule import (
+    SCHEDULE_KEY,
+    frame_chain_cycle_windows,
+    prepare_prompt_blends,
+    select_prompts,
+)
 from .continuation import (
     ContinuationPreparation,
     audio_tick,
@@ -975,8 +980,37 @@ class H3FlowContinuationSampler:
         if audio.shape[-1] != audio_tick(window):
             raise ValueError("Use a native H3 AV latent for latent_image.")
 
+        if kind == "regional":
+            original_sources = guider.sources
+            mask_space = guider.mask_space
+        elif kind == "masked":
+            original_sources = guider.original_conds["positive"][:guider.condition_count]
+            mask_space = guider.mask_space
+        else:
+            original_sources = guider.original_conds["positive"]
+            mask_space = "frames"
+
+        loop_all = any(source.get(SCHEDULE_KEY, {}).get("loop_all", False) for source in original_sources)
+
+        plan_windows = None
+        for source in original_sources:
+            schedule = source.get(SCHEDULE_KEY)
+            cycle_windows = frame_chain_cycle_windows(schedule, cycles) if schedule else None
+            if cycle_windows:
+                plan_windows = cycle_windows
+                break
+        if plan_windows is not None:
+            if plan_windows[0] != window:
+                raise ValueError("The schedule's first transition length must match the latent_image window.")
+            if any(w is not None and (w < 22 or (w - 5) % 17) for w in plan_windows):
+                raise ValueError("Per-transition lengths must sit on H3's 5+17k grid and be at least 22 frames.")
+            span_windows = [w for w in plan_windows if w is not None]
+            min_window, max_window = min(span_windows), max(span_windows)
+        else:
+            min_window = max_window = window
+
         need_context = cycles > 1 or resume_state is not None or previous_latent is not None
-        context = fit_flow_context(context_frames, window) if (window >= 22 and need_context) else context_frames
+        context = fit_flow_context(context_frames, min_window) if (min_window >= 22 and need_context) else context_frames
         lock_frames, lock_v = fit_locked_prefix(locked_frames, context) if need_context else (0, 0)
 
         state = None
@@ -986,7 +1020,14 @@ class H3FlowContinuationSampler:
             prev_v, _ = av_streams(resume_state["latent"])
             if prev_v.shape[:2] + prev_v.shape[3:] != video.shape[:2] + video.shape[3:]:
                 raise ValueError("Keep the checkpoint's canvas size when continuing.")
-            if (resume_state["window_frames"], resume_state["context_frames"], resume_state["mask_playback"]) != (
+            saved_windows = resume_state.get("cycle_windows")
+            if plan_windows is not None or saved_windows:
+                if (not saved_windows or plan_windows is None
+                        or list(saved_windows) != plan_windows[:len(saved_windows)]
+                        or resume_state["context_frames"] != context
+                        or resume_state["mask_playback"] != mask_playback):
+                    raise ValueError("Keep the saved cycle windows, context_frames, and mask_playback when resuming.")
+            elif (resume_state["window_frames"], resume_state["context_frames"], resume_state["mask_playback"]) != (
                 window, context, mask_playback
             ):
                 raise ValueError("Keep the saved window, context_frames, and mask_playback when resuming.")
@@ -1013,17 +1054,6 @@ class H3FlowContinuationSampler:
 
         completed = state["completed_cycles"] if state else 0
 
-        if kind == "regional":
-            original_sources = guider.sources
-            mask_space = guider.mask_space
-        elif kind == "masked":
-            original_sources = guider.original_conds["positive"][:guider.condition_count]
-            mask_space = guider.mask_space
-        else:
-            original_sources = guider.original_conds["positive"]
-            mask_space = "frames"
-
-        loop_all = any(source.get(SCHEDULE_KEY, {}).get("loop_all", False) for source in original_sources)
         if loop_all and external_seed_history:
             raise ValueError("loop_all cannot be combined with previous_latent.")
         if loop_all and cycles < 2:
@@ -1031,7 +1061,7 @@ class H3FlowContinuationSampler:
         if state and state.get("loop_closed") and cycles > completed:
             raise ValueError("This loop checkpoint is already closed.")
 
-        closing_window = loop_closing_window(window, context) if loop_all else window
+        closing_window = loop_closing_window(max_window, context) if loop_all else window
         if cycles > completed:
             original_sources = prepare_prompt_blends(original_sources, cycles, window, context)
         scheduled = any(source.get(SCHEDULE_KEY) for source in original_sources)
@@ -1046,7 +1076,7 @@ class H3FlowContinuationSampler:
                 contexts = [source["cross_attn"] for source in original_sources]
 
         sources = (
-            resize_source_masks(original_sources, video, window, mask_space)
+            resize_source_masks(original_sources, video, max_window, mask_space)
             if (kind in ("regional", "masked") and cycles > max(1, completed))
             else None
         )
@@ -1062,7 +1092,13 @@ class H3FlowContinuationSampler:
         song_end_tick = 0
         if song_audio is not None and cycles > completed:
             first_start_frame = (state["frames"] - context) if state is not None else 0
-            if external_seed_history:
+            if plan_windows is not None:
+                end_frame = state["frames"] if state is not None else 0
+                for cycle in range(completed, cycles):
+                    w = closing_window if (loop_all and cycle == cycles - 1) else plan_windows[cycle]
+                    end_frame = (end_frame - context if end_frame else 0) + w
+                total_end_frame = end_frame
+            elif external_seed_history:
                 total_end_frame = state["frames"] + cycles * (window - context)
             elif loop_all and cycles > 1:
                 # Encode through the full closing window (clamped to track length) so song audio can seed and crossfade the closing bridge.
@@ -1082,6 +1118,9 @@ class H3FlowContinuationSampler:
             f"audio {audio_ramp_mode}, cycles {completed} -> {max(cycles, completed)}.",
             "Per-token Diffusion-Forcing ODE (no KSamplerX0Inpaint output averaging).",
         ]
+        if plan_windows is not None:
+            report.append("Per-cycle windows: " + ", ".join(
+                "closing" if w is None else f"{w}f" for w in plan_windows) + ".")
         if loop_all:
             free_mid = closing_window - 2 * context
             report.append(
@@ -1106,22 +1145,22 @@ class H3FlowContinuationSampler:
         current_guider.model_patcher.model_options = comfy.model_patcher.create_model_options_clone(guider.model_options)
         current_guider.model_options = current_guider.model_patcher.model_options
 
-        with ContinuationPreparation(current_guider.model_patcher, video, audio, max(window, closing_window), cache_text=cache_text) as preparation:
+        with ContinuationPreparation(current_guider.model_patcher, video, audio, max(max_window, closing_window), cache_text=cache_text) as preparation:
             for index in range(completed, cycles):
                 comfy.model_management.throw_exception_if_processing_interrupted()
                 started = perf_counter()
                 has_history = state is not None
                 start = state["frames"] - context if has_history else 0
                 closing = loop_all and index == cycles - 1
-                cycle_window = closing_window if closing else window
+                cycle_window = closing_window if closing else (plan_windows[index] if plan_windows is not None else window)
 
                 plan = None
                 suffix_plan = None
                 if has_history:
-                    if closing:
+                    if closing or cycle_window != window:
                         loop_template = {"samples": comfy.nested_tensor.NestedTensor((
                             video.new_zeros((*video.shape[:2], video_latent_t(cycle_window), *video.shape[3:])),
-                            audio,
+                            audio.new_zeros((*audio.shape[:-1], audio_tick(cycle_window))),
                         ))}
                     else:
                         loop_template = latent_image
@@ -1283,6 +1322,8 @@ class H3FlowContinuationSampler:
                     new_state["initial_frames"] = state["initial_frames"]
                 if closing:
                     new_state.update(loop_closed=True, loop_window_frames=cycle_window, loop_trim_frames=context)
+                if plan_windows is not None:
+                    new_state["cycle_windows"] = [*((state or {}).get("cycle_windows") or []), cycle_window]
                 state = new_state
 
                 if not external_seed_history:
