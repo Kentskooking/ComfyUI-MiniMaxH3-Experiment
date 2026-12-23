@@ -138,8 +138,20 @@ app.registerExtension({
                 const locked = this.widgets.find(w => w.name === "locked_frames");
                 const snapContext = value => Math.min(9984, 5 + 17 * Math.max(0, Math.floor((value - 5) / 17 + .5)));
                 const snapWindow = value => {
-                    const minWin = 2 * snapContext(context.value) + 12;
+                    const ctx = snapContext(context.value);
+                    if (ctx >= 22 && Number(value) <= 0) return 0;
+                    const minWin = 2 * ctx + 12;
                     return Math.min(3592, Math.max(minWin, 5 + 17 * Math.max(1, Math.floor((value - 5) / 17 + .5))));
+                };
+                const adjacentWindow = (value, direction) => {
+                    const ctx = snapContext(context.value);
+                    const minWin = 2 * ctx + 12;
+                    const cur = snapWindow(value);
+                    if (ctx >= 22) {
+                        if (direction > 0) return cur <= 0 ? minWin : snapWindow(cur + 17);
+                        if (direction < 0) return cur <= minWin ? 0 : snapWindow(cur - 17);
+                    }
+                    return snapWindow(cur + direction * 17);
                 };
                 const values = () => headBoundaries(this.inputs?.some(i => i.name === "context_frames" && i.link != null)
                     ? 9984 : snapContext(context.value));
@@ -148,9 +160,10 @@ app.registerExtension({
                     if (Number.isFinite(locked.value)) locked.value = nearest(locked.value, values());
                 };
                 if (windowWidget) {
+                    windowWidget.options.min = 0;
                     windowWidget.options.step = 170;
                     windowWidget.options.step2 = 17;
-                    steppedWidget(this, windowWidget, snapWindow, (value, direction) => snapWindow(value + direction * 17));
+                    steppedWidget(this, windowWidget, snapWindow, adjacentWindow);
                 }
                 context.options.step = 170;
                 context.options.step2 = 17;

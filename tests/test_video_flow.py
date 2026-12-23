@@ -237,6 +237,187 @@ class VideoFlowTests(unittest.TestCase):
         self.assertEqual(c.frame_count(vv), 158)
         self.assertEqual(av.shape[-1], c.audio_tick(158))
 
+    def test_video_flow_er_sde_solver(self):
+        self.assertIn("er_sde", self.sampler.INPUT_TYPES()["required"]["solver"][0])
+        c1 = _make_video(56, 0.25)
+        c2 = _make_video(56, 0.75)
+        _, pos, tmpl, cycles = self._run_schedule([c1, c2], length=73)
+        sigmas = torch.tensor([1.0, 0.78, 0.55, 0.30, 0.12, 0.0])
+        out, state, report = self.sampler.sample(
+            self.noise,
+            self._guider(pos),
+            sigmas,
+            tmpl,
+            cycles=cycles,
+            context_frames=22,
+            locked_frames=5,
+            solver="er_sde",
+        )
+        v, a = c.av_streams(out)
+        self.assertEqual(state["frames"], 141)
+        self.assertEqual(c.frame_count(v), 141)
+        self.assertEqual(a.shape[-1], c.audio_tick(141))
+        self.assertTrue(torch.isfinite(v).all() and torch.isfinite(a).all())
+        self.assertIn("lock err A(v=0, a=0) B(v=0, a=0)", report)
+
+    def test_extend_final_clip_single_image_i2v_custom_lengths_and_loop_combo(self):
+        # Optional inputs keep backward-compatible ordering: extend_final_clip & extend_prompt follow missing_audio.
+        optional_keys = list(self.schedule.GET_NODE_INFO_V1()["input"]["optional"].keys())
+        self.assertEqual(optional_keys[-3:], ["missing_audio", "extend_final_clip", "extend_prompt"])
+
+        c1 = _make_video(56, 0.20)
+        c2 = _make_video(56, 0.60)
+        clip, pos, tmpl, cycles = self._run_schedule(
+            [c1, c2],
+            prompts=["bridge 1 to 2"],
+            length=73,
+            trigger_word="Anim2D, ",
+            shared_audio_prompt="ambient room tone",
+            extend_final_clip=True,
+            extend_prompt="camera slowly pulls back",
+            custom_lengths=True,
+            custom_lengths_json='{"1": 73, "extend": 124}',
+        )
+        self.assertEqual(cycles, 2)
+        self.assertEqual(len(clip.calls), 2)
+        # Bridge gets 2 reference frames (c1 last, c2 first); extend gets 1 reference frame (c2 last).
+        self.assertEqual(len(clip.calls[0][1]), 2)
+        self.assertEqual(len(clip.calls[1][1]), 1)
+        self.assertAlmostEqual(clip.calls[1][1][0], 0.60 + 55 * 0.001, places=2)
+        self.assertEqual(clip.calls[0][0], "Anim2D, bridge 1 to 2\n\nambient room tone")
+        self.assertEqual(clip.calls[1][0], "Anim2D, camera slowly pulls back\n\nambient room tone")
+
+        out, state, report = self.sampler.sample(
+            self.noise,
+            self._guider(pos),
+            self.sigmas,
+            tmpl,
+            cycles=cycles,
+            context_frames=22,
+            locked_frames=5,
+            solver="er_sde",
+        )
+        v, a = c.av_streams(out)
+        # Bridge 1: 56 + (73 - 44) + 56 = 141f; Extend: (141 - 22) + 124 = 243f (+102f new).
+        self.assertEqual(state["frames"], 243)
+        self.assertEqual(c.frame_count(v), 243)
+        self.assertEqual(a.shape[-1], c.audio_tick(243))
+        self.assertFalse(state["loop_closed"])
+        self.assertTrue(torch.isfinite(v).all() and torch.isfinite(a).all())
+        self.assertIn("Extend 2 (after clip 2): extend (+102f new, ctxA=22f), win=124f", report)
+        self.assertIn("lock err A(v=0, a=0)", report)
+
+        # extend_final_clip and loop_all are mutually exclusive because loop_all cannot see the extend's end frame.
+        with self.assertRaisesRegex(ValueError, "Cannot enable both extend_final_clip and loop_all"):
+            self._run_schedule(
+                [c1, c2],
+                prompts=["bridge 1 to 2"],
+                length=73,
+                extend_final_clip=True,
+                extend_prompt="keep drifting right",
+                loop_all=True,
+                loop_prompt="return to clip 1",
+            )
+
+        # Extend after a final still-image anchor (mixed vid -> img -> extend).
+        img_end = _make_video(1, 0.85)
+        _, pos_img, tmpl_img, cycles_img = self._run_schedule(
+            [c1, img_end],
+            prompts=["vid to still"],
+            length=73,
+            extend_final_clip=True,
+            extend_prompt="continue past still",
+            reanchor_junction=True,
+        )
+        self.assertEqual(cycles_img, 2)
+        out_img, state_img, _ = self.sampler.sample(
+            self.noise,
+            self._guider(pos_img),
+            self.sigmas,
+            tmpl_img,
+            cycles=cycles_img,
+            context_frames=22,
+            locked_frames=5,
+        )
+        vi, ai = c.av_streams(out_img)
+        # Cycle 0 (vid->img): (56 - 22) + 73 = 107f; Cycle 1 (extend): (107 - 22) + 73 = 158f.
+        self.assertEqual(state_img["frames"], 158)
+        self.assertEqual(c.frame_count(vi), 158)
+        self.assertEqual(ai.shape[-1], c.audio_tick(158))
+
+    def test_zero_bridge_window_seam_refinement_and_context_scaling(self):
+        c1 = _make_video(56, 0.25)
+        c2 = _make_video(56, 0.75)
+
+        # Global bridge window = 0 with context_frames = 22 and 39:
+        # increasing context_frames widens the rewritten seam (39f -> 73f) without changing total output duration (107f).
+        for ctx, expected_win in ((22, 39), (39, 73)):
+            for audio_mode in ("match_video", "locked_context", "free_after_locked"):
+                with self.subTest(ctx=ctx, audio_mode=audio_mode):
+                    _, pos, tmpl, cycles = self._run_schedule([c1, c2], length=0)
+                    out, state, report = self.sampler.sample(
+                        self.noise,
+                        self._guider(pos),
+                        self.sigmas,
+                        tmpl,
+                        cycles=cycles,
+                        context_frames=ctx,
+                        locked_frames=5,
+                        audio_ramp_mode=audio_mode,
+                        solver="er_sde" if ctx == 39 and audio_mode == "match_video" else "euler",
+                    )
+                    v, a = c.av_streams(out)
+                    self.assertEqual(state["frames"], 107)
+                    self.assertEqual(c.frame_count(v), 107)
+                    self.assertEqual(a.shape[-1], c.audio_tick(107))
+                    self.assertTrue(torch.isfinite(v).all() and torch.isfinite(a).all())
+                    self.assertIn(f"win={expected_win}f", report)
+                    self.assertIn("lock err A(v=0, a=0) B(v=0, a=0)", report)
+
+        # Zero-gap bridge (0) combined with custom extend length (124f).
+        _, pos_ext, tmpl_ext, cyc_ext = self._run_schedule(
+            [c1, c2],
+            length=0,
+            extend_final_clip=True,
+            extend_prompt="keep moving",
+            custom_lengths=True,
+            custom_lengths_json='{"1": 0, "extend": 124}',
+        )
+        out_ext, state_ext, rep_ext = self.sampler.sample(
+            self.noise, self._guider(pos_ext), self.sigmas, tmpl_ext,
+            cycles=cyc_ext, context_frames=22, locked_frames=5,
+        )
+        ve, ae = c.av_streams(out_ext)
+        # Bridge 1 (zero-gap): 107f; Extend (124f, ctx=22f): 107 - 22 + 124 = 209f.
+        self.assertEqual(state_ext["frames"], 209)
+        self.assertEqual(c.frame_count(ve), 209)
+        self.assertEqual(ae.shape[-1], c.audio_tick(209))
+        self.assertIn("zero-gap", rep_ext)
+        self.assertIn("Extend 2", rep_ext)
+
+        # Zero-gap with loop_all = True + H3LoopOutputTrim.
+        _, pos_lp, tmpl_lp, cyc_lp = self._run_schedule([c1, c2], length=0, loop_all=True, loop_prompt="loop seam")
+        out_lp, state_lp, rep_lp = self.sampler.sample(
+            self.noise, self._guider(pos_lp), self.sigmas, tmpl_lp,
+            cycles=cyc_lp, context_frames=22, locked_frames=5,
+        )
+        vl, al = c.av_streams(out_lp)
+        # Bridge 1: 107f; Closing zero-gap seam (39f): (107 - 22) + 39 = 124f; trim 22f -> 102f.
+        self.assertEqual(state_lp["frames"], 124)
+        self.assertEqual(c.frame_count(vl), 124)
+        self.assertEqual(al.shape[-1], c.audio_tick(124))
+        self.assertTrue(state_lp["loop_closed"])
+        self.assertEqual(state_lp["loop_trim_frames"], 22)
+        self.assertIn("loop seam (zero-gap", rep_lp)
+
+        # Both sides at 5f context with length=0 raises a clear ValueError.
+        _, pos_bad, tmpl_bad, cyc_bad = self._run_schedule([c1, c2], length=0)
+        with self.assertRaisesRegex(ValueError, "at least 22 context frames"):
+            self.sampler.sample(
+                self.noise, self._guider(pos_bad), self.sigmas, tmpl_bad,
+                cycles=cyc_bad, context_frames=5, locked_frames=5,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

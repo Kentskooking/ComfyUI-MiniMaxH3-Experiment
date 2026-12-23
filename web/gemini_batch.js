@@ -1,5 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { autoConnectMedia, rememberMediaLinks, syncMediaOnCountChange } from "./flf_chain.js";
 
 const BATCH = "H3ExperimentsGeminiFLFBatch";
 const BATCH_API = "H3ExperimentsGeminiFLFBatchAPI";
@@ -160,7 +161,7 @@ function scheduleBatch(schedule) {
     const nodes = schedule.graph._nodes ?? schedule.graph.nodes ?? [];
     return nodes.find(node => isBatchNode(node) &&
         node.properties?.h3_flf_sync &&
-        node.properties?.h3_flf_paused &&
+        (node.properties?.h3_flf_paused || isInactive(node)) &&
         String(node.properties?.h3_flf_schedule_id) === String(schedule.id));
 }
 
@@ -187,9 +188,18 @@ function watchMode(batch, onChange) {
 }
 
 function refresh(batch, schedule = linkedSchedule(batch)) {
+    rememberMediaLinks(batch);
     const countWidget = widget(batch, "image_count");
+    if (schedule) {
+        syncMediaOnCountChange(schedule, {
+            videoFlow: schedule.comfyClass === VIDEO_FLOW || schedule.type === VIDEO_FLOW,
+            fallbackNodes: [batch],
+        });
+    }
+    const prevBatchCount = batch.h3LastImageCount;
     const count = Number(schedule ? widget(schedule, "image_count").value : countWidget.value);
     if (Number(countWidget.value) !== count) countWidget.value = String(count);
+    batch.h3LastImageCount = count;
     const loopWidget = widget(batch, "image_count.loop_all");
     if (schedule) loopWidget.value = widget(schedule, "loop_all").value;
     const loop = loopWidget.value === true;
@@ -219,10 +229,16 @@ function refresh(batch, schedule = linkedSchedule(batch)) {
         : "Drop FLF cycles here";
     resize(batch, count, loop);
     syncConnectedGuidance(batch);
-    if (!schedule) return;
+    if (!schedule) {
+        if (!batch.h3Configuring && !app.configuringGraph && prevBatchCount != null && prevBatchCount !== count) {
+            autoConnectMedia(batch, { videoFlow: false });
+        }
+        return;
+    }
     for (let i = 1; i <= count; i++) {
         mirror(schedule, imageName(i), batch);
     }
+    rememberMediaLinks(batch);
     if (inactive) {
         batch.properties.h3_flf_paused = true;
         disconnectPrompts(batch, schedule);
@@ -294,6 +310,7 @@ function setupBatch(batch) {
         return false;
     };
     const count = widget(batch, "image_count");
+    batch.h3LastImageCount = Number(count.value);
     const change = count.callback;
     count.callback = function () {
         const result = change?.apply(this, arguments);
@@ -315,12 +332,25 @@ function setupBatch(batch) {
     const configure = batch.onConfigure;
     batch.onConfigure = function () {
         const result = configure?.apply(this, arguments);
-        queueMicrotask(() => refresh(this));
+        this.h3LastImageCount = Number(widget(this, "image_count")?.value ?? 2);
+        queueMicrotask(() => {
+            this.h3LastImageCount = Number(widget(this, "image_count")?.value ?? 2);
+            rememberMediaLinks(this);
+            refresh(this);
+        });
+        return result;
+    };
+    const afterConfigured = batch.onAfterGraphConfigured;
+    batch.onAfterGraphConfigured = function () {
+        const result = afterConfigured?.apply(this, arguments);
+        this.h3LastImageCount = Number(widget(this, "image_count")?.value ?? 2);
+        rememberMediaLinks(this);
         return result;
     };
     const connections = batch.onConnectionsChange;
-    batch.onConnectionsChange = function (side, slot) {
+    batch.onConnectionsChange = function (side, slot, connected) {
         const result = connections?.apply(this, arguments);
+        if (side === 1 && connected) rememberMediaLinks(this);
         const slotName = this.inputs[slot]?.name;
         if ((side === 2 && slot === 0) || (side === 1 && (slotName === "shared_prompt" || slotName === "user_guidance"))) {
             queueMicrotask(() => refresh(this));

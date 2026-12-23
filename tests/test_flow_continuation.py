@@ -7,6 +7,7 @@ import test_masked_guider as harness
 import test_regional_attention as regional_tests
 import torch
 
+import comfy.k_diffusion.sampling as k_sampling
 import comfy.model_sampling
 import comfy.nested_tensor
 import comfy.samplers
@@ -134,8 +135,8 @@ class FlowContinuationTests(unittest.TestCase):
         noise_nt = comfy.nested_tensor.NestedTensor((eps_v, eps_a))
         mask_nt = comfy.nested_tensor.NestedTensor((vm, am))
 
-        # Test both full denoise (sigma_0=1.0) and partial denoise (sigma_0=0.85), for both euler and heun.
-        for solver in ("euler", "heun"):
+        # Test both full denoise (sigma_0=1.0) and partial denoise (sigma_0=0.85), for euler, heun, and er_sde.
+        for solver in ("euler", "heun", "er_sde"):
             for sigmas in (torch.tensor([1.0, 0.75, 0.5, 0.25, 0.0]), torch.tensor([0.85, 0.6, 0.3, 0.0])):
                 with patch.object(self.base.diffusion_model, "_forward", side_effect=oracle_forward):
                     out = guider.sample(
@@ -847,6 +848,110 @@ class FlowContinuationTests(unittest.TestCase):
                 self.noise, g1, self.sigmas, make_clip(5, 1.0), c2,
                 window_frames=73, context_frames=22, locked_frames=5,
             )
+
+        # Zero-gap seam mode (window_frames=0): rewrites context overlap without adding gap frames.
+        for ctx, exp_win in ((22, 39), (39, 73)):
+            gz = Guider_Basic(self.patcher.clone())
+            gz.set_conds([self.unmasked_cond(0)])
+            seq_z, win_z, rep_z = bridge_node.sample(
+                self.noise, gz, self.sigmas, c1, c2,
+                window_frames=0, context_frames=ctx, locked_frames=5,
+            )
+            vz, az = c.av_streams(seq_z)
+            wz_v, _ = c.av_streams(win_z)
+            self.assertEqual(c.frame_count(wz_v), exp_win)
+            self.assertEqual(c.frame_count(vz), 107)
+            self.assertEqual(az.shape[-1], c.audio_tick(107))
+            self.assertIn("zero-gap seam (-5f overlap)", rep_z)
+            self.assertIn("lock err A(v=0, a=0) B(v=0, a=0)", rep_z)
+        with self.assertRaisesRegex(ValueError, "context_frames >= 22"):
+            bridge_node.sample(
+                self.noise, g1, self.sigmas, c1, c2,
+                window_frames=0, context_frames=5, locked_frames=5,
+            )
+
+    def test_er_sde_matches_comfy_unmasked_and_multicycle_reproducibility(self):
+        """Unmasked scale=1 er_sde must match ComfyUI's stock sample_er_sde on curved trajectories."""
+
+        class _EqualShiftAV(comfy.model_sampling.ModelSamplingAV, comfy.model_sampling.CONST):
+            pass
+
+        ms = _EqualShiftAV(self.base.model_config)
+        ms.set_parameters(shift=8.0, audio_shift=8.0)
+        eq_patcher = self.patcher.clone()
+        eq_patcher.add_object_patch("model_sampling", ms)
+        eq_patcher.model_options = comfy.model_patcher.create_model_options_clone(eq_patcher.model_options)
+        to = eq_patcher.model_options.setdefault("transformer_options", {})
+        to["minimax_h3_sigma_shift_video"] = 8.0
+        to["minimax_h3_sigma_shift_audio"] = 8.0
+
+        gen = torch.Generator().manual_seed(321)
+        z_clean_v = torch.randn(1, 24, 7, 4, 6, generator=gen)
+        z_clean_a = torch.randn(1, 32, 2, 37, generator=gen)
+        eps_v = torch.randn(1, 24, 7, 4, 6, generator=gen)
+        eps_a = torch.randn(1, 32, 2, 37, generator=gen)
+        a_dir_v = torch.randn(1, 24, 7, 4, 6, generator=gen) * 0.25
+        a_dir_a = torch.randn(1, 32, 2, 37, generator=gen) * 0.25
+
+        # Sigma-dependent curved target x0(s) so ER-SDE Stage 2 and Stage 3 multistep terms are non-zero.
+        def curved_forward(x, timestep, context, transformer_options={}, minimax_payload=None,
+                           denoise_mask=None, audio_denoise_mask=None, **kwargs):
+            s = float(timestep.flatten()[0]) / 1000.0
+            tv = (z_clean_v + (s * s) * a_dir_v).to(x[0])
+            ta = (z_clean_a + (s * s) * a_dir_a).to(x[1])
+            return [(x[0] - tv) / max(s, 1e-6), (x[1] - ta) / max(s, 1e-6)]
+
+        sigmas = torch.tensor([0.95, 0.78, 0.58, 0.36, 0.16, 0.0])
+        guider = Guider_Basic(eq_patcher)
+        guider.set_conds([self.unmasked_cond(0)])
+        latent_nt = comfy.nested_tensor.NestedTensor((torch.zeros_like(z_clean_v), torch.zeros_like(z_clean_a)))
+        noise_nt = comfy.nested_tensor.NestedTensor((eps_v, eps_a))
+
+        with patch.object(self.base.diffusion_model, "_forward", side_effect=curved_forward):
+            out_ours = guider.sample(
+                noise_nt,
+                latent_nt,
+                fc._FlowContinuationSamplerImpl(solver="er_sde"),
+                sigmas,
+                disable_pbar=True,
+                seed=999,
+            )
+            out_stock = guider.sample(
+                noise_nt,
+                latent_nt,
+                comfy.samplers.KSAMPLER(k_sampling.sample_er_sde),
+                sigmas,
+                disable_pbar=True,
+                seed=999,
+            )
+
+        ov, oa = out_ours.unbind()
+        sv, sa = out_stock.unbind()
+        torch.testing.assert_close(ov.cpu(), sv.cpu(), rtol=1e-4, atol=1e-4)
+        torch.testing.assert_close(oa.cpu(), sa.cpu(), rtol=1e-4, atol=1e-4)
+
+        # Multi-cycle continuation with er_sde: deterministic for same seed, distinct for different seed, zero lock error.
+        out1, state1, rep1 = self.node.sample(
+            Noise_RandomNoise(777), self.basic_guider(), sigmas, self.latent(56),
+            cycles=2, context_frames=22, locked_frames=5, solver="er_sde", save_checkpoints=False,
+        )
+        out2, _, _ = self.node.sample(
+            Noise_RandomNoise(777), self.basic_guider(), sigmas, self.latent(56),
+            cycles=2, context_frames=22, locked_frames=5, solver="er_sde", save_checkpoints=False,
+        )
+        out3, _, _ = self.node.sample(
+            Noise_RandomNoise(778), self.basic_guider(), sigmas, self.latent(56),
+            cycles=2, context_frames=22, locked_frames=5, solver="er_sde", save_checkpoints=False,
+        )
+        v1, a1 = out1["samples"].unbind()
+        v2, a2 = out2["samples"].unbind()
+        v3, _ = out3["samples"].unbind()
+        self.assertEqual(state1["frames"], 90)
+        self.assertTrue(torch.isfinite(v1).all() and torch.isfinite(a1).all())
+        self.assertIn("locked-prefix max error video=0, audio=0", rep1)
+        torch.testing.assert_close(v1, v2, rtol=0, atol=0)
+        torch.testing.assert_close(a1, a2, rtol=0, atol=0)
+        self.assertFalse(torch.allclose(v1, v3))
 
 
 if __name__ == "__main__":

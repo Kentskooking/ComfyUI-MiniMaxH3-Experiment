@@ -10,8 +10,14 @@ def snap_h3_length(value):
     return min(3600, 5 + 17 * max(0, round((int(value) - 5) / 17)))
 
 
-def parse_custom_lengths(raw_json, count, loop_all, fallback_length):
-    default_len = snap_h3_length(fallback_length)
+def parse_custom_lengths(raw_json, count, loop_all, fallback_length, extend_final_clip=False, allow_zero=False):
+    def _snap(val, can_zero):
+        if can_zero and int(val) <= 0:
+            return 0
+        return snap_h3_length(val)
+
+    default_len = _snap(fallback_length, allow_zero)
+    extend_default = snap_h3_length(fallback_length) if int(fallback_length) > 0 else 22
     parsed = {}
     if raw_json and str(raw_json).strip():
         try:
@@ -24,10 +30,13 @@ def parse_custom_lengths(raw_json, count, loop_all, fallback_length):
     lengths = []
     for index in range(1, count):
         value = parsed.get(str(index), default_len)
-        lengths.append(snap_h3_length(value))
+        lengths.append(_snap(value, allow_zero))
+    if extend_final_clip:
+        value = parsed.get("extend", extend_default)
+        lengths.append(_snap(value, False))
     if loop_all:
         value = parsed.get("loop", default_len)
-        lengths.append(snap_h3_length(value))
+        lengths.append(_snap(value, allow_zero))
     return lengths
 
 

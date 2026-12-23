@@ -8,6 +8,7 @@ import torch
 import torch.nn.functional as F
 
 import comfy.audio
+import comfy.k_diffusion.sampling
 import comfy.model_management
 import comfy.model_patcher
 import comfy.nested_tensor
@@ -660,6 +661,179 @@ def apply_flow_loop_suffix(
     }
 
 
+def build_flow_seam_target(
+    template,
+    clip_a,
+    clip_b,
+    start_frame,
+    window,
+    ctx_a,
+    ctx_b,
+    locked_frames,
+    ramp_curve="cosine",
+    ramp_start_denoise=0.15,
+    ramp_end_denoise=0.90,
+    audio_ramp_mode="match_video",
+    *,
+    audio_window_ticks=None,
+):
+    """Build a zero-gap seam refinement window (window = ctx_a + ctx_b - 5) aligning H3's (1,4,4,4,4) phase.
+
+    Clip A's last 2 video tokens (5 frames, phase 0,1) overlap Clip B's first 2 tokens (5 frames, phase 0,1)
+    at the ramp peak so H3 smoothly rewrites motion and audio straight across the junction without adding
+    extra gap frames. Both outer boundaries stay strictly locked for exact splicing via stitch_flow_bridge.
+    """
+    video, audio = av_streams(template)
+    a_video, a_audio = av_streams(clip_a)
+    b_video, b_audio = av_streams(clip_b)
+    prev_frames = frame_count(a_video)
+
+    vt_a = video_latent_t(ctx_a)
+    vt_b = video_latent_t(ctx_b)
+    seam_v = 2
+    vt_win = vt_a + vt_b - seam_v
+    if video.shape[2] != vt_win or window < 22:
+        raise ValueError(
+            "Zero-gap seam bridging (bridge window = 0) requires at least 22 context frames on at least one side "
+            f"(got ctx_a={ctx_a}f, ctx_b={ctx_b}f, window={window}f)."
+        )
+
+    left_only_v = vt_a - seam_v
+    right_only_v = vt_b - seam_v
+
+    a_start = audio_tick(start_frame)
+    at_a = a_audio.shape[-1] - a_start
+    at_b = audio_tick(ctx_b)
+    if audio_window_ticks is None:
+        audio_window_ticks = audio_tick(start_frame + window) - a_start
+    win_ticks = int(audio_window_ticks)
+    overlap_a = max(0, at_a + at_b - win_ticks)
+    left_only_a = win_ticks - at_b
+    right_only_a = win_ticks - at_a
+    if left_only_a < 0 or right_only_a < 0:
+        raise ValueError("Carried audio context does not fit inside the zero-gap seam window.")
+
+    target_video = torch.zeros_like(video)
+    target_audio = audio.new_zeros((*audio.shape[:-1], win_ticks))
+
+    a_tail_v = a_video[:, :, -vt_a:].to(target_video)
+    b_head_v = b_video[:, :, :vt_b].to(target_video)
+    if left_only_v > 0:
+        target_video[:, :, :left_only_v] = a_tail_v[:, :, :left_only_v]
+    target_video[:, :, left_only_v:vt_a] = 0.5 * (a_tail_v[:, :, left_only_v:] + b_head_v[:, :, :seam_v])
+    if right_only_v > 0:
+        target_video[:, :, vt_a:] = b_head_v[:, :, seam_v:]
+
+    a_tail_a = a_audio[..., -at_a:].to(target_audio)
+    b_head_a = b_audio[..., :at_b].to(target_audio)
+    if left_only_a > 0:
+        target_audio[..., :left_only_a] = a_tail_a[..., :left_only_a]
+    if overlap_a > 0:
+        u = (torch.arange(overlap_a, device=target_audio.device, dtype=torch.float32) + 0.5) / float(overlap_a)
+        w = (0.5 * (1.0 - torch.cos(math.pi * u))).to(target_audio.dtype)
+        target_audio[..., left_only_a : left_only_a + overlap_a] = (
+            a_tail_a[..., left_only_a : left_only_a + overlap_a] * (1.0 - w)
+            + b_head_a[..., :overlap_a] * w
+        )
+    if right_only_a > 0:
+        target_audio[..., left_only_a + overlap_a :] = b_head_a[..., overlap_a:]
+
+    video_mask = target_video.new_zeros((1, 1, *target_video.shape[2:]), dtype=torch.float32)
+    audio_mask = target_audio.new_zeros((1, 1, *target_audio.shape[2:]), dtype=torch.float32)
+
+    _, lock_v_l = fit_locked_prefix(locked_frames, ctx_a)
+    lock_v_l = min(lock_v_l, left_only_v)
+    lock_frames_l = sum(FRAME_PER_TOKEN[row % len(FRAME_PER_TOKEN)] for row in range(lock_v_l))
+
+    _, lock_v_r = fit_locked_suffix(locked_frames, ctx_b)
+    lock_v_r = min(lock_v_r, right_only_v)
+    lock_frames_r = sum(FRAME_PER_TOKEN[(vt_b - 1 - k) % len(FRAME_PER_TOKEN)] for k in range(lock_v_r))
+
+    seam_peak_v = _quantize_mask_value(ramp_end_denoise, VIDEO_MASK_QUANT)
+    video_mask[:, :, left_only_v:vt_a] = seam_peak_v
+
+    if left_only_v > lock_v_l:
+        spans_l = [FRAME_PER_TOKEN[row % len(FRAME_PER_TOKEN)] for row in range(lock_v_l, left_only_v)]
+        weights_l = _ramp_weights(spans_l, ramp_start_denoise, ramp_end_denoise, ramp_curve, VIDEO_MASK_QUANT)
+        for off, weight in enumerate(weights_l):
+            video_mask[:, :, lock_v_l + off] = weight
+
+    if right_only_v > lock_v_r:
+        spans_r = [FRAME_PER_TOKEN[row % len(FRAME_PER_TOKEN)] for row in range(seam_v, vt_b - lock_v_r)]
+        weights_r = _ramp_weights(spans_r, ramp_start_denoise, ramp_end_denoise, ramp_curve, VIDEO_MASK_QUANT, reverse=True)
+        for off, weight in enumerate(weights_r):
+            video_mask[:, :, vt_a + off] = weight
+
+    lock_a_l = audio_tick(start_frame + lock_frames_l) - a_start if lock_frames_l > 0 else 0
+    lock_a_l = max(0, min(lock_a_l, left_only_a))
+    lock_a_r = audio_tick(ctx_b) - audio_tick(ctx_b - lock_frames_r) if lock_frames_r > 0 else 0
+    lock_a_r = max(0, min(lock_a_r, right_only_a))
+
+    seam_peak_a = _quantize_mask_value(ramp_end_denoise, AUDIO_MASK_QUANT)
+    if audio_ramp_mode == "locked_context":
+        if overlap_a > 0:
+            audio_mask[..., left_only_a : left_only_a + overlap_a] = seam_peak_a
+    elif audio_ramp_mode == "free_after_locked":
+        if win_ticks - lock_a_r > lock_a_l:
+            audio_mask[..., lock_a_l : win_ticks - lock_a_r] = 1.0
+    elif audio_ramp_mode == "match_video":
+        if left_only_a > lock_a_l:
+            weights_al = _ramp_weights(
+                [1] * (left_only_a - lock_a_l), ramp_start_denoise, ramp_end_denoise, ramp_curve, AUDIO_MASK_QUANT
+            )
+            for off, weight in enumerate(weights_al):
+                audio_mask[..., lock_a_l + off] = weight
+        if overlap_a > 0:
+            audio_mask[..., left_only_a : left_only_a + overlap_a] = seam_peak_a
+        if right_only_a > lock_a_r:
+            weights_ar = _ramp_weights(
+                [1] * (right_only_a - lock_a_r),
+                ramp_start_denoise,
+                ramp_end_denoise,
+                ramp_curve,
+                AUDIO_MASK_QUANT,
+                reverse=True,
+            )
+            for off, weight in enumerate(weights_ar):
+                audio_mask[..., left_only_a + overlap_a + off] = weight
+    else:
+        raise ValueError(f"Unsupported audio_ramp_mode: {audio_ramp_mode}")
+
+    # Scan effective locks strictly inside the non-overlapping halves so locked regions never touch the blended seam.
+    eff_lock_v_l = 0
+    while eff_lock_v_l < left_only_v and float(video_mask[0, 0, eff_lock_v_l, 0, 0]) == 0.0:
+        eff_lock_v_l += 1
+    eff_lock_v_r = 0
+    while eff_lock_v_r < right_only_v and float(video_mask[0, 0, vt_win - 1 - eff_lock_v_r, 0, 0]) == 0.0:
+        eff_lock_v_r += 1
+    eff_lock_a_l = _leading_zero_ticks(audio_mask, left_only_a)
+    eff_lock_a_r = _trailing_zero_ticks(audio_mask, right_only_a)
+
+    plan = {
+        "prev_frames": prev_frames,
+        "video_steps": vt_a,
+        "audio_steps": at_a,
+        "locked_frames": lock_frames_l,
+        "locked_v": eff_lock_v_l,
+        "editable_v": vt_a - eff_lock_v_l,
+        "locked_a": eff_lock_a_l,
+        "editable_a": at_a - eff_lock_a_l,
+        "video_ramp": [float(video_mask[0, 0, r, 0, 0]) for r in range(vt_win)],
+        "audio_fixed": lock_a_l,
+    }
+    suffix_plan = {
+        "opening_locked_v": eff_lock_v_r,
+        "opening_editable_v": vt_b - eff_lock_v_r,
+        "opening_locked_a": eff_lock_a_r,
+        "opening_editable_a": at_b - eff_lock_a_r,
+    }
+    target = {
+        "samples": comfy.nested_tensor.NestedTensor((target_video, target_audio)),
+        "noise_mask": comfy.nested_tensor.NestedTensor((video_mask, audio_mask)),
+    }
+    return target, plan, suffix_plan
+
+
 def stitch_flow_future(history, result, plan):
     """Replace the smoothly revised ramp tail and append the newly generated suffix."""
     past_video, past_audio = av_streams(history)
@@ -754,8 +928,108 @@ def stitch_flow_bridge(clip_a, sampled, clip_b, plan, suffix_plan):
     return {"samples": comfy.nested_tensor.NestedTensor((stitched_v, stitched_a))}, pre_v_err, pre_a_err, suf_v_err, suf_a_err
 
 
+def _er_sde_noise_scaler(lam):
+    return lam * (torch.exp(lam.pow(0.3)) + 10.0)
+
+
+def _er_sde_step_coeffs(
+    unique_m,
+    sig_s,
+    sig_t,
+    sig_prev1,
+    sig_prev2,
+    stage_used,
+    noise_mult,
+    point_indice,
+    num_points=200.0,
+):
+    """Per-mask-level VP ER-SDE-Solver-3 coefficients in CONST rectified-flow coordinates."""
+    active = unique_m > 0.0
+    zeros = torch.zeros_like(unique_m)
+    ones = torch.ones_like(unique_m)
+
+    s_cur = (unique_m * sig_s).clamp(max=1.0 - 1e-6)
+    s_nxt = (unique_m * sig_t).clamp(max=1.0 - 1e-6)
+    alpha_s = 1.0 - s_cur
+    alpha_t = 1.0 - s_nxt
+    lam_s = s_cur / alpha_s
+    lam_t = s_nxt / alpha_t
+    r_alpha = alpha_t / alpha_s
+
+    phi_s = _er_sde_noise_scaler(lam_s)
+    phi_t = _er_sde_noise_scaler(lam_t)
+    r = torch.where(active, phi_t / phi_s.clamp(min=1e-30), ones)
+
+    c_x = torch.where(active, r_alpha * r, ones)
+    c_d0 = torch.where(active, alpha_t * (1.0 - r), zeros)
+
+    inv_dlam1 = None
+    c_d1 = None
+    inv_dlam2 = None
+    c_d2 = None
+    if stage_used >= 2 and sig_prev1 is not None:
+        s_p1 = (unique_m * sig_prev1).clamp(max=1.0 - 1e-6)
+        lam_p1 = s_p1 / (1.0 - s_p1)
+        dlam1 = lam_s - lam_p1
+        valid2 = active & (dlam1.abs() > 1e-12)
+
+        dt = lam_t - lam_s
+        step_size = -dt / num_points
+        lam_pos = lam_t[:, None] + point_indice[None, :] * step_size[:, None]
+        scaled_pos = _er_sde_noise_scaler(lam_pos.clamp(min=1e-30))
+
+        s_int = (1.0 / scaled_pos).sum(dim=-1) * step_size
+        inv_dlam1 = torch.where(valid2, 1.0 / torch.where(valid2, dlam1, ones), zeros)
+        c_d1 = torch.where(valid2, alpha_t * (dt + s_int * phi_t), zeros)
+
+        if stage_used >= 3 and sig_prev2 is not None:
+            s_p2 = (unique_m * sig_prev2).clamp(max=1.0 - 1e-6)
+            lam_p2 = s_p2 / (1.0 - s_p2)
+            dlam2 = (lam_s - lam_p2) * 0.5
+            valid3 = valid2 & (dlam2.abs() > 1e-12)
+
+            s_u = ((lam_pos - lam_s[:, None]) / scaled_pos).sum(dim=-1) * step_size
+            inv_dlam2 = torch.where(valid3, 1.0 / torch.where(valid3, dlam2, ones), zeros)
+            c_d2 = torch.where(valid3, alpha_t * (0.5 * dt * dt + s_u * phi_t), zeros)
+
+    if noise_mult > 0.0:
+        var = (lam_t * lam_t - (lam_s * r) * (lam_s * r)).clamp(min=0.0)
+        c_noise = torch.where(active, alpha_t * noise_mult * var.sqrt(), zeros)
+    else:
+        c_noise = None
+
+    def _f32(t):
+        return None if t is None else t.to(torch.float32)
+
+    return _f32(c_x), _f32(c_d0), _f32(inv_dlam1), _f32(c_d1), _f32(inv_dlam2), _f32(c_d2), _f32(c_noise)
+
+
+def _er_sde_advance_stream(
+    x_stream,
+    denoised_stream,
+    old_denoised,
+    old_denoised_d,
+    inv_idx,
+    coeffs,
+    eps_stream,
+):
+    c_x, c_d0, inv_dlam1, c_d1, inv_dlam2, c_d2, c_noise = coeffs
+    x_next = c_x[inv_idx] * x_stream + c_d0[inv_idx] * denoised_stream
+    new_denoised_d = old_denoised_d
+    if inv_dlam1 is not None and old_denoised is not None:
+        denoised_d = (denoised_stream - old_denoised) * inv_dlam1[inv_idx]
+        x_next = x_next + c_d1[inv_idx] * denoised_d
+        if inv_dlam2 is not None and old_denoised_d is not None:
+            denoised_u = (denoised_d - old_denoised_d) * inv_dlam2[inv_idx]
+            x_next = x_next + c_d2[inv_idx] * denoised_u
+        new_denoised_d = denoised_d
+    if c_noise is not None and eps_stream is not None:
+        x_next = x_next + c_noise[inv_idx] * eps_stream
+    return x_next, denoised_stream, new_denoised_d
+
+
 class _FlowContinuationSamplerImpl(comfy.samplers.Sampler):
-    """Exact Diffusion-Forcing rectified-flow ODE sampler for H3 AV latents.
+    """Exact Diffusion-Forcing rectified-flow ODE/SDE sampler for H3 AV latents.
 
     Unlike ComfyUI's KSamplerX0Inpaint (which clamps out = m * pred + (1 - m) * old at every step),
     each video latent frame and audio tick evolves along its own exact rectified-flow trajectory
@@ -764,11 +1038,13 @@ class _FlowContinuationSamplerImpl(comfy.samplers.Sampler):
     (m_k * v_theta) including ModelSamplingAV carried-audio coordinates.
     """
 
-    def __init__(self, solver="euler", sigma_eps=1e-5):
-        if solver not in ("euler", "heun"):
+    def __init__(self, solver="euler", sigma_eps=1e-5, s_noise=1.0, max_stage=3):
+        if solver not in ("euler", "heun", "er_sde"):
             raise ValueError(f"Unsupported solver: {solver}")
         self.solver = solver
         self.sigma_eps = float(sigma_eps)
+        self.s_noise = float(s_noise)
+        self.max_stage = int(max_stage)
 
     @staticmethod
     def _shifts_and_scale(model_wrap, extra_args):
@@ -789,6 +1065,21 @@ class _FlowContinuationSamplerImpl(comfy.samplers.Sampler):
             raise ValueError("H3 Flow Continuation Sampler requires joint H3 video+audio latents.")
 
         shift_v, shift_a, scale, noise_scale = self._shifts_and_scale(model_wrap, extra_args)
+        if self.solver == "er_sde":
+            return self._sample_er_sde(
+                model_wrap,
+                sigmas,
+                extra_args,
+                callback,
+                noise,
+                latent_image,
+                denoise_mask,
+                shapes,
+                shift_v,
+                shift_a,
+                scale,
+                noise_scale,
+            )
         total_steps = len(sigmas) - 1
         s0 = float(sigmas[0])
 
@@ -886,6 +1177,148 @@ class _FlowContinuationSamplerImpl(comfy.samplers.Sampler):
 
         return x.to(noise.dtype)
 
+    def _sample_er_sde(
+        self,
+        model_wrap,
+        sigmas,
+        extra_args,
+        callback,
+        noise,
+        latent_image,
+        denoise_mask,
+        shapes,
+        shift_v,
+        shift_a,
+        scale,
+        noise_scale,
+    ):
+        inner = model_wrap.inner_model
+        sigmas_er = comfy.k_diffusion.sampling.offset_first_sigma_for_snr(sigmas, inner.model_sampling)
+        total_steps = len(sigmas_er) - 1
+        s0 = float(sigmas_er[0])
+
+        noise_f = noise.to(torch.float32)
+        clean_f = latent_image.to(torch.float32) if latent_image is not None else torch.zeros_like(noise_f)
+
+        z_v, u_a_clean = comfy.utils.unpack_latents(clean_f, shapes)
+        eps_v0, eps_a0 = comfy.utils.unpack_latents(noise_f, shapes)
+        z_a = u_a_clean / scale if scale != 1.0 else u_a_clean
+
+        if denoise_mask is not None:
+            m_v, m_a = comfy.utils.unpack_latents(denoise_mask.to(torch.float32), shapes)
+        else:
+            m_v = torch.ones_like(z_v)
+            m_a = torch.ones_like(z_a)
+
+        locked_v = m_v <= 0.0
+        locked_a = m_a <= 0.0
+        has_locked_v = bool(locked_v.any())
+        has_locked_a = bool(locked_a.any())
+
+        def audio_sigma(sv):
+            if sv <= 1e-7:
+                return 0.0
+            return float(time_shift_sigma(max(sv, self.sigma_eps), shift_v, shift_a)) if scale != 1.0 else sv
+
+        sa0 = audio_sigma(s0)
+        s0_v = m_v * s0
+        x_v = torch.where(locked_v, z_v, (1.0 - s0_v) * z_v + s0_v * (noise_scale * eps_v0))
+        s0_a = m_a * sa0
+        x_a = torch.where(locked_a, z_a, (1.0 - s0_a) * z_a + s0_a * (noise_scale * eps_a0))
+
+        locked_v_cond = VISUAL_COND_TIMESTEP * z_v + (1.0 - VISUAL_COND_TIMESTEP) * (noise_scale * eps_v0)
+
+        unique_mv, inv_mv = torch.unique(m_v, return_inverse=True)
+        unique_ma, inv_ma = torch.unique(m_a, return_inverse=True)
+        unique_mv = unique_mv.to(torch.float64)
+        unique_ma = unique_ma.to(torch.float64)
+        point_indice = torch.arange(200, dtype=torch.float64, device=x_v.device)
+
+        noise_mult = self.s_noise * noise_scale
+        noise_sampler = (
+            comfy.k_diffusion.sampling.default_noise_sampler(noise_f, seed=extra_args.get("seed", None))
+            if noise_mult > 0.0
+            else None
+        )
+
+        old_denoised_v = None
+        old_denoised_d_v = None
+        old_denoised_a = None
+        old_denoised_d_a = None
+
+        sv_list = [float(sigmas_er[k]) for k in range(total_steps + 1)]
+        sa_list = [audio_sigma(sv) for sv in sv_list]
+
+        x_packed = None
+        for i in range(total_steps):
+            comfy.model_management.throw_exception_if_processing_interrupted()
+            s_cur = sv_list[i]
+            s_next = sv_list[i + 1]
+            sa_cur = sa_list[i]
+            sa_next = sa_list[i + 1]
+            s_eval = max(s_cur, self.sigma_eps)
+
+            if has_locked_v and s_eval > (1.0 - VISUAL_COND_TIMESTEP):
+                x_v_in = torch.where(locked_v, locked_v_cond, x_v)
+            else:
+                x_v_in = x_v
+            carry_inv = (s_cur / sa_cur) if (scale != 1.0 and sa_cur > 0.0) else 1.0
+            x_in, _ = comfy.utils.pack_latents((x_v_in, x_a * carry_inv))
+            s_in = x_in.new_full((x_in.shape[0],), s_eval)
+
+            denoised_packed = model_wrap(x_in, s_in, **extra_args)
+            denoised_v, denoised_u_a = comfy.utils.unpack_latents(denoised_packed.to(torch.float32), shapes)
+            denoised_a = denoised_u_a / scale if scale != 1.0 else denoised_u_a
+            if has_locked_v:
+                denoised_v = torch.where(locked_v, z_v, denoised_v)
+            if has_locked_a:
+                denoised_a = torch.where(locked_a, z_a, denoised_a)
+
+            if s_next <= 1e-7:
+                x_v = denoised_v
+                x_a = denoised_a
+            else:
+                stage_used = min(self.max_stage, i + 1)
+                sv_p1 = sv_list[i - 1] if i >= 1 else None
+                sv_p2 = sv_list[i - 2] if i >= 2 else None
+                sa_p1 = sa_list[i - 1] if i >= 1 else None
+                sa_p2 = sa_list[i - 2] if i >= 2 else None
+
+                coeffs_v = _er_sde_step_coeffs(unique_mv, s_cur, s_next, sv_p1, sv_p2, stage_used, noise_mult, point_indice)
+                coeffs_a = _er_sde_step_coeffs(unique_ma, sa_cur, sa_next, sa_p1, sa_p2, stage_used, noise_mult, point_indice)
+
+                if noise_sampler is not None:
+                    eps_step = noise_sampler(sigmas_er[i], sigmas_er[i + 1]).to(torch.float32)
+                    eps_v, eps_a = comfy.utils.unpack_latents(eps_step, shapes)
+                else:
+                    eps_v = None
+                    eps_a = None
+
+                x_v, old_denoised_v, old_denoised_d_v = _er_sde_advance_stream(
+                    x_v, denoised_v, old_denoised_v, old_denoised_d_v, inv_mv, coeffs_v, eps_v
+                )
+                x_a, old_denoised_a, old_denoised_d_a = _er_sde_advance_stream(
+                    x_a, denoised_a, old_denoised_a, old_denoised_d_a, inv_ma, coeffs_a, eps_a
+                )
+                if has_locked_v:
+                    x_v = torch.where(locked_v, z_v, x_v)
+                if has_locked_a:
+                    x_a = torch.where(locked_a, z_a, x_a)
+
+            if s_next <= 1e-7:
+                out_factor = scale if scale != 1.0 else 1.0
+            elif scale != 1.0 and sa_next > 0.0:
+                out_factor = s_next / sa_next
+            else:
+                out_factor = 1.0
+            x_packed, _ = comfy.utils.pack_latents((x_v, x_a * out_factor))
+
+            if callback is not None:
+                denoised_cb, _ = comfy.utils.pack_latents((denoised_v, denoised_a * (scale if scale != 1.0 else 1.0)))
+                callback(i, denoised_cb, x_packed, total_steps)
+
+        return x_packed.to(noise.dtype)
+
 
 def _guider_kind(guider):
     if isinstance(guider, H3RegionalGuider):
@@ -934,9 +1367,9 @@ class H3FlowContinuationSampler:
                     "default": "match_video",
                     "tooltip": "match_video applies the same time-aligned Diffusion-Forcing ramp to carried stereo audio ticks. locked_context protects the full carried audio; free_after_locked unlocks audio immediately after locked_frames.",
                 }),
-                "solver": (["euler", "heun"], {
+                "solver": (["euler", "heun", "er_sde"], {
                     "default": "euler",
-                    "tooltip": "Exact Diffusion-Forcing rectified-flow ODE solver. Use euler for Turbo 4/8-step LoRAs; heun is 2nd-order (2x NFE) for base non-turbo models.",
+                    "tooltip": "Exact Diffusion-Forcing rectified-flow solver. Use euler for Turbo 4/8-step LoRAs; heun (2nd-order, 2x NFE) or er_sde (mask-aware ER-SDE-3, 1x NFE) for 20+ step base models.",
                 }),
             },
             "optional": {
@@ -1525,8 +1958,8 @@ class H3FlowBridgeSampler:
                     "tooltip": "Incoming clean H3 AV latent (from H3 Encode AV Latent).",
                 }),
                 "window_frames": ("INT", {
-                    "default": 73, "min": 22, "max": 3600, "step": 17,
-                    "tooltip": "Bridge sampling window on H3's 5+17k grid. With context_frames=22, window_frames=73 gives 22f clip_a tail + 29f generated bridge + 22f clip_b head.",
+                    "default": 73, "min": 0, "max": 3600, "step": 1,
+                    "tooltip": "Bridge sampling window on H3's 5+17k grid, or 0 for direct zero-gap seam refinement (window = 2*context - 5, no added gap frames; requires context_frames >= 22).",
                 }),
                 "context_frames": ("INT", {
                     "default": 22, "min": 5, "max": 9999, "step": 17,
@@ -1540,7 +1973,7 @@ class H3FlowBridgeSampler:
                 "ramp_start_denoise": ("FLOAT", {"default": 0.15, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider"}),
                 "ramp_end_denoise": ("FLOAT", {"default": 0.90, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider"}),
                 "audio_ramp_mode": (["match_video", "locked_context", "free_after_locked"], {"default": "match_video"}),
-                "solver": (["euler", "heun"], {"default": "euler"}),
+                "solver": (["euler", "heun", "er_sde"], {"default": "euler"}),
             },
         }
 
@@ -1591,16 +2024,25 @@ class H3FlowBridgeSampler:
                 f"Both clips must have at least context_frames={context} frames "
                 f"(got clip_a={a_frames}f, clip_b={b_frames}f)."
             )
-        min_window = 2 * context + 12
-        window = _snap_bridge_grid(window_frames, min_window)
-        gap = window - 2 * context
+        zero_gap = int(window_frames) <= 0
+        if zero_gap:
+            if context < 22:
+                raise ValueError(
+                    f"Zero-gap seam bridging (window_frames=0) requires context_frames >= 22 (got {context}f)."
+                )
+            window = 2 * context - 5
+            gap = -5
+        else:
+            min_window = 2 * context + 12
+            window = _snap_bridge_grid(window_frames, min_window)
+            gap = window - 2 * context
         total_frames = a_frames + gap + b_frames
 
         start = a_frames - context
         carried_a = a_audio.shape[-1] - audio_tick(start)
         open_a = audio_tick(context)
         win_ticks = audio_tick(total_frames) - a_audio.shape[-1] - b_audio.shape[-1] + carried_a + open_a
-        if win_ticks < carried_a + open_a:
+        if not zero_gap and win_ticks < carried_a + open_a:
             raise ValueError("Bridge window audio length is too short for the requested context.")
 
         common_v_dtype = torch.promote_types(a_video.dtype, b_video.dtype)
@@ -1611,29 +2053,46 @@ class H3FlowBridgeSampler:
                 a_audio.new_zeros((1, 32, 2, win_ticks), dtype=common_a_dtype),
             ))
         }
-        target, plan = build_flow_prefix_target(
-            template,
-            clip_a,
-            start,
-            window,
-            context,
-            locked_frames,
-            ramp_curve=ramp_curve,
-            ramp_start_denoise=ramp_start_denoise,
-            ramp_end_denoise=ramp_end_denoise,
-            audio_ramp_mode=audio_ramp_mode,
-            audio_window_ticks=win_ticks,
-        )
-        suffix_plan = apply_flow_loop_suffix(
-            target,
-            clip_b,
-            context,
-            locked_frames,
-            ramp_curve=ramp_curve,
-            ramp_start_denoise=ramp_start_denoise,
-            ramp_end_denoise=ramp_end_denoise,
-            audio_ramp_mode=audio_ramp_mode,
-        )
+        if zero_gap:
+            target, plan, suffix_plan = build_flow_seam_target(
+                template,
+                clip_a,
+                clip_b,
+                start,
+                window,
+                context,
+                context,
+                locked_frames,
+                ramp_curve=ramp_curve,
+                ramp_start_denoise=ramp_start_denoise,
+                ramp_end_denoise=ramp_end_denoise,
+                audio_ramp_mode=audio_ramp_mode,
+                audio_window_ticks=win_ticks,
+            )
+        else:
+            target, plan = build_flow_prefix_target(
+                template,
+                clip_a,
+                start,
+                window,
+                context,
+                locked_frames,
+                ramp_curve=ramp_curve,
+                ramp_start_denoise=ramp_start_denoise,
+                ramp_end_denoise=ramp_end_denoise,
+                audio_ramp_mode=audio_ramp_mode,
+                audio_window_ticks=win_ticks,
+            )
+            suffix_plan = apply_flow_loop_suffix(
+                target,
+                clip_b,
+                context,
+                locked_frames,
+                ramp_curve=ramp_curve,
+                ramp_start_denoise=ramp_start_denoise,
+                ramp_end_denoise=ramp_end_denoise,
+                audio_ramp_mode=audio_ramp_mode,
+            )
 
         flow_sampler = _FlowContinuationSamplerImpl(solver=solver)
         steps = sigmas.numel() - 1
@@ -1660,8 +2119,9 @@ class H3FlowBridgeSampler:
         )
 
         ramp_str = ",".join(f"{w:.2f}" for w in plan["video_ramp"])
+        gap_desc = "zero-gap seam (-5f overlap)" if zero_gap else f"+ {gap}f generated"
         report = (
-            f"Flow bridge ({solver}): clip_a {a_frames}f + {gap}f generated + clip_b {b_frames}f = "
+            f"Flow bridge ({solver}): clip_a {a_frames}f {gap_desc} + clip_b {b_frames}f = "
             f"{total_frames}f ({total_frames / FPS:.3f}s) | window {window}f, context {context}f, "
             f"locked {plan['locked_frames']}f | ramp {ramp_curve} [{ramp_str}] | "
             f"lock err A(v={pre_v_err:.3g}, a={pre_a_err:.3g}) B(v={suf_v_err:.3g}, a={suf_a_err:.3g}) | "

@@ -25,6 +25,7 @@ from .flow_continuation import (
     apply_flow_loop_suffix,
     audio_tick_offset_only,
     build_flow_prefix_target,
+    build_flow_seam_target,
     check_flow_loop_suffix,
     stitch_flow_bridge,
     stitch_flow_future,
@@ -131,7 +132,7 @@ class H3VideoFlowSampler:
                 "ramp_start_denoise": ("FLOAT", {"default": 0.15, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider"}),
                 "ramp_end_denoise": ("FLOAT", {"default": 0.90, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider"}),
                 "audio_ramp_mode": (["match_video", "locked_context", "free_after_locked"], {"default": "match_video"}),
-                "solver": (["euler", "heun"], {"default": "euler"}),
+                "solver": (["euler", "heun", "er_sde"], {"default": "euler"}),
             },
         }
 
@@ -201,11 +202,24 @@ class H3VideoFlowSampler:
         loop_trim_frames = 0
         report = []
 
+        transitions = schedule.get("transitions")
+        if not transitions:
+            transitions = [
+                {"kind": "loop" if (loop_all and i == len(entries) - 1) else "bridge",
+                 "from": min(i, len(clips) - 1),
+                 "to": (i + 1) % len(clips)}
+                for i in range(len(entries))
+            ]
+
         for index in range(total_cycles):
-            cur_clip = clips[index]
-            next_index = (index + 1) % len(clips)
-            next_clip = clips[next_index]
-            is_closing = loop_all and (index == len(entries) - 1)
+            tr = transitions[index]
+            tr_kind = tr["kind"]
+            from_index = int(tr["from"])
+            next_index = tr.get("to")
+            cur_clip = clips[from_index]
+            next_clip = clips[int(next_index)] if next_index is not None else None
+            is_closing = tr_kind == "loop"
+            is_extend = tr_kind == "extend"
             req_window = int(cycle_lengths[index]) if cycle_lengths else default_window
 
             entry_ctx, entry_meta = entries[index]
@@ -257,13 +271,82 @@ class H3VideoFlowSampler:
                 open_len = opening_frames if clips[0]["kind"] == "video" else chain_frames
                 ctx_a = _fit_clip_context(context_frames, chain_frames)
                 ctx_b = _fit_clip_context(context_frames, open_len)
-                if clips[0]["kind"] == "image" and not cycle_lengths:
-                    window = _snap_bridge_grid(req_window + ctx_b + 12, ctx_a + ctx_b + 12)
+                zero_gap = req_window <= 0 and clips[0]["kind"] == "video"
+                if zero_gap:
+                    window = ctx_a + ctx_b - 5
+                    if window < 22:
+                        raise ValueError(
+                            "Zero-gap loop seam (bridge window = 0) requires at least 22 context frames on at least one side "
+                            f"(got ctx_a={ctx_a}f, ctx_b={ctx_b}f)."
+                        )
+                    start_frame = chain_frames - ctx_a
+                    total_frames = start_frame + window
+                    win_ticks = audio_tick(total_frames) - audio_tick(start_frame)
+                    tmpl = _make_template(a_video, a_audio, window, win_ticks)
+                    target, plan, suffix_plan = build_flow_seam_target(
+                        tmpl,
+                        chain,
+                        open_src,
+                        start_frame,
+                        window,
+                        ctx_a,
+                        ctx_b,
+                        locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        ramp_end_denoise=ramp_end_denoise,
+                        audio_ramp_mode=audio_ramp_mode,
+                        audio_window_ticks=win_ticks,
+                    )
+                    mode_tag = f"loop seam (zero-gap, ctx={ctx_a}/{ctx_b}f, trim={ctx_b}f)"
                 else:
-                    window = _snap_bridge_grid(req_window, ctx_a + ctx_b + 12)
+                    if clips[0]["kind"] == "image" and not cycle_lengths:
+                        window = _snap_bridge_grid(req_window + ctx_b + 12, ctx_a + ctx_b + 12)
+                    else:
+                        window = _snap_bridge_grid(req_window, ctx_a + ctx_b + 12)
+                    start_frame = chain_frames - ctx_a
+                    total_frames = start_frame + window
+                    win_ticks = audio_tick(total_frames) - audio_tick(start_frame)
+                    tmpl = _make_template(a_video, a_audio, window, win_ticks)
+                    target, plan = build_flow_prefix_target(
+                        tmpl,
+                        chain,
+                        start_frame,
+                        window,
+                        ctx_a,
+                        locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        ramp_end_denoise=ramp_end_denoise,
+                        audio_ramp_mode=audio_ramp_mode,
+                        audio_window_ticks=win_ticks,
+                    )
+                    suffix_plan = apply_flow_loop_suffix(
+                        target,
+                        open_src,
+                        ctx_b,
+                        locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        ramp_end_denoise=ramp_end_denoise,
+                        audio_ramp_mode=audio_ramp_mode,
+                    )
+                    gap = window - ctx_a - ctx_b
+                    mode_tag = f"loop close ({gap}f free, ctx={ctx_a}/{ctx_b}f, trim={ctx_b}f)"
+                current_guider.model_patcher.add_wrapper_with_key(
+                    WrappersMP.DIFFUSION_MODEL,
+                    "h3_continuation_clock",
+                    partial(audio_tick_offset_only, start_frame=start_frame),
+                )
+            elif is_extend:
+                a_video, a_audio = av_streams(chain)
+                ctx_a = _fit_clip_context(context_frames, chain_frames)
+                window = _snap_bridge_grid(req_window, ctx_a + 17)
                 start_frame = chain_frames - ctx_a
                 total_frames = start_frame + window
                 win_ticks = audio_tick(total_frames) - audio_tick(start_frame)
+                if cur_clip["kind"] == "image" and reanchor_junction:
+                    keyframes.append({"resolved_frame_index": ctx_a - 1, "latent": cur_clip["anchor"]})
                 tmpl = _make_template(a_video, a_audio, window, win_ticks)
                 target, plan = build_flow_prefix_target(
                     tmpl,
@@ -278,23 +361,12 @@ class H3VideoFlowSampler:
                     audio_ramp_mode=audio_ramp_mode,
                     audio_window_ticks=win_ticks,
                 )
-                suffix_plan = apply_flow_loop_suffix(
-                    target,
-                    open_src,
-                    ctx_b,
-                    locked_frames,
-                    ramp_curve=ramp_curve,
-                    ramp_start_denoise=ramp_start_denoise,
-                    ramp_end_denoise=ramp_end_denoise,
-                    audio_ramp_mode=audio_ramp_mode,
-                )
                 current_guider.model_patcher.add_wrapper_with_key(
                     WrappersMP.DIFFUSION_MODEL,
                     "h3_continuation_clock",
                     partial(audio_tick_offset_only, start_frame=start_frame),
                 )
-                gap = window - ctx_a - ctx_b
-                mode_tag = f"loop close ({gap}f free, ctx={ctx_a}/{ctx_b}f, trim={ctx_b}f)"
+                mode_tag = f"extend (+{window - ctx_a}f new, ctxA={ctx_a}f)"
             elif next_clip["kind"] == "video":
                 a_video, a_audio = av_streams(chain)
                 b_video, b_audio = av_streams(next_clip["latent"])
@@ -303,8 +375,18 @@ class H3VideoFlowSampler:
                 b_frames = int(next_clip["frames"])
                 ctx_a = _fit_clip_context(context_frames, chain_frames)
                 ctx_b = _fit_clip_context(context_frames, b_frames)
-                window = _snap_bridge_grid(req_window, ctx_a + ctx_b + 12)
-                gap = window - ctx_a - ctx_b
+                zero_gap = req_window <= 0
+                if zero_gap:
+                    window = ctx_a + ctx_b - 5
+                    if window < 22:
+                        raise ValueError(
+                            "Zero-gap seam bridging (bridge window = 0) requires at least 22 context frames on at least one side "
+                            f"(got ctx_a={ctx_a}f, ctx_b={ctx_b}f)."
+                        )
+                    gap = -5
+                else:
+                    window = _snap_bridge_grid(req_window, ctx_a + ctx_b + 12)
+                    gap = window - ctx_a - ctx_b
                 total_frames = chain_frames + gap + b_frames
                 start_frame = chain_frames - ctx_a
                 carried_a = a_audio.shape[-1] - audio_tick(start_frame)
@@ -313,35 +395,53 @@ class H3VideoFlowSampler:
                 common_v_dtype = torch.promote_types(a_video.dtype, b_video.dtype)
                 common_a_dtype = torch.promote_types(a_audio.dtype, b_audio.dtype)
                 tmpl = _make_template(a_video, a_audio, window, win_ticks, v_dtype=common_v_dtype, a_dtype=common_a_dtype)
-                target, plan = build_flow_prefix_target(
-                    tmpl,
-                    chain,
-                    start_frame,
-                    window,
-                    ctx_a,
-                    locked_frames,
-                    ramp_curve=ramp_curve,
-                    ramp_start_denoise=ramp_start_denoise,
-                    ramp_end_denoise=ramp_end_denoise,
-                    audio_ramp_mode=audio_ramp_mode,
-                    audio_window_ticks=win_ticks,
-                )
-                suffix_plan = apply_flow_loop_suffix(
-                    target,
-                    next_clip["latent"],
-                    ctx_b,
-                    locked_frames,
-                    ramp_curve=ramp_curve,
-                    ramp_start_denoise=ramp_start_denoise,
-                    ramp_end_denoise=ramp_end_denoise,
-                    audio_ramp_mode=audio_ramp_mode,
-                )
+                if zero_gap:
+                    target, plan, suffix_plan = build_flow_seam_target(
+                        tmpl,
+                        chain,
+                        next_clip["latent"],
+                        start_frame,
+                        window,
+                        ctx_a,
+                        ctx_b,
+                        locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        ramp_end_denoise=ramp_end_denoise,
+                        audio_ramp_mode=audio_ramp_mode,
+                        audio_window_ticks=win_ticks,
+                    )
+                    mode_tag = f"vid->vid seam (zero-gap, +clip {b_frames}f -5f, ctx={ctx_a}/{ctx_b}f)"
+                else:
+                    target, plan = build_flow_prefix_target(
+                        tmpl,
+                        chain,
+                        start_frame,
+                        window,
+                        ctx_a,
+                        locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        ramp_end_denoise=ramp_end_denoise,
+                        audio_ramp_mode=audio_ramp_mode,
+                        audio_window_ticks=win_ticks,
+                    )
+                    suffix_plan = apply_flow_loop_suffix(
+                        target,
+                        next_clip["latent"],
+                        ctx_b,
+                        locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        ramp_end_denoise=ramp_end_denoise,
+                        audio_ramp_mode=audio_ramp_mode,
+                    )
+                    mode_tag = f"vid->vid (gap {gap}f + clip {b_frames}f, ctx={ctx_a}/{ctx_b}f)"
                 current_guider.model_patcher.add_wrapper_with_key(
                     WrappersMP.DIFFUSION_MODEL,
                     "h3_continuation_clock",
                     partial(audio_tick_offset_only, start_frame=start_frame),
                 )
-                mode_tag = f"vid->vid (gap {gap}f + clip {b_frames}f, ctx={ctx_a}/{ctx_b}f)"
             else:
                 a_video, a_audio = av_streams(chain)
                 ctx_a = _fit_clip_context(context_frames, chain_frames)
@@ -423,6 +523,10 @@ class H3VideoFlowSampler:
                 chain_frames = frame_count(av_streams(chain)[0])
                 loop_trim_frames = ctx_b
                 err_note = f" | lock err A(v={pv_err:.3g}, a={pa_err:.3g}) Open(v={ov_err:.3g}, a={oa_err:.3g})"
+            elif is_extend:
+                chain, pv_err, pa_err = stitch_flow_future(chain, sampled, plan)
+                chain_frames = frame_count(av_streams(chain)[0])
+                err_note = f" | lock err A(v={pv_err:.3g}, a={pa_err:.3g})"
             elif next_clip["kind"] == "video":
                 chain, pv_err, pa_err, sv_err, sa_err = stitch_flow_bridge(
                     chain, sampled, next_clip["latent"], plan, suffix_plan
@@ -434,8 +538,12 @@ class H3VideoFlowSampler:
                 chain_frames = frame_count(av_streams(chain)[0])
                 err_note = f" | lock err A(v={pv_err:.3g}, a={pa_err:.3g})"
 
+            if is_extend:
+                label = f"Extend {index + 1} (after clip {from_index + 1})"
+            else:
+                label = f"Bridge {index + 1} (clip {from_index + 1}->{int(next_index) + 1})"
             line = (
-                f"Bridge {index + 1} (clip {index + 1}->{next_index + 1}): {mode_tag}, win={window}f | "
+                f"{label}: {mode_tag}, win={window}f | "
                 f"total {chain_frames}f ({chain_frames / FPS:.3f}s){err_note} | {elapsed:.2f}s"
             )
             report.append(line)

@@ -107,13 +107,15 @@ class H3VideoFlowSchedule(io.ComfyNode):
                 io.Int.Input(
                     "length",
                     default=107,
-                    min=22,
+                    min=0,
                     max=3600,
-                    step=17,
+                    step=1,
                     display_name="bridge window",
                     tooltip=(
-                        "Bridge sampling window frames per transition on H3's 5+17k grid. "
-                        "With 22f context on each side: 73 = 29f free, 107 = 63f free, 124 = 80f free."
+                        "Bridge sampling window frames per transition on H3's 5+17k grid, or 0 for direct zero-gap "
+                        "seam blending (refines the carried context overlap without adding extra frames; requires "
+                        "context_frames >= 22). With 22f context on each side: 0 = direct 39f seam (-5f overlap), "
+                        "73 = 29f free, 107 = 63f free, 124 = 80f free."
                     ),
                 ),
                 io.DynamicCombo.Input(
@@ -145,7 +147,8 @@ class H3VideoFlowSchedule(io.ComfyNode):
                     display_name="loop all",
                     tooltip=(
                         "Add a last-to-first closing bridge looping back into Clip 1. "
-                        "Use H3 Loop Output Trim after decoding to drop the duplicated opening context."
+                        "Use H3 Loop Output Trim after decoding to drop the duplicated opening context. "
+                        "Mutually exclusive with extend final clip."
                     ),
                 ),
                 io.String.Input(
@@ -197,13 +200,36 @@ class H3VideoFlowSchedule(io.ComfyNode):
                     display_name="missing audio",
                     tooltip="How to fill clip audio when audio_vae is connected and a clip has no audio track.",
                 ),
+                io.Boolean.Input(
+                    "extend_final_clip",
+                    default=False,
+                    optional=True,
+                    display_name="extend final clip",
+                    tooltip=(
+                        "Add an open-ended continuation cycle after the final clip using its carried AV tail "
+                        "(and final frame) as I2V continuation context. Mutually exclusive with loop all "
+                        "(turning one on turns the other off)."
+                    ),
+                ),
+                io.String.Input(
+                    "extend_prompt",
+                    default="",
+                    optional=True,
+                    multiline=True,
+                    dynamic_prompts=True,
+                    display_name="Extend final clip",
+                    tooltip="Prompt for continuing the scene after the final clip. Shared prompt overrides this when on.",
+                ),
             ],
             outputs=[
                 io.Conditioning.Output(display_name="positive"),
                 io.Latent.Output(),
                 io.Int.Output(
                     display_name="cycles",
-                    tooltip="Number of transitions (clips - 1, or clips with loop all). Drop onto Gemini Batch or wire to H3 Video Flow Sampler.",
+                    tooltip=(
+                        "Number of transitions (clips - 1, or clips with extend final clip or loop all). "
+                        "Drop onto Gemini Batch or wire to H3 Video Flow Sampler."
+                    ),
                 ),
             ],
             hidden=[io.Hidden.unique_id, io.Hidden.extra_pnginfo],
@@ -228,18 +254,36 @@ class H3VideoFlowSchedule(io.ComfyNode):
         custom_lengths=False,
         custom_lengths_json="",
         missing_audio="encode_silence",
+        extend_final_clip=False,
+        extend_prompt="",
     ):
+        if extend_final_clip and loop_all:
+            raise ValueError(
+                "Cannot enable both extend_final_clip and loop_all on H3 Video Flow Schedule "
+                "(the closing loop cannot see the unknown end frame of an open-ended extension). "
+                "Use loop_all with a longer custom Loop length to add extra footage while looping."
+            )
         count = int(image_count["image_count"])
         width = max(32, round(int(width) / 32) * 32)
         height = max(32, round(int(height) / 32) * 32)
-        default_window = max(22, snap_h3_length(length))
+        default_window = 0 if int(length) <= 0 else max(22, snap_h3_length(length))
         cycle_lengths = (
-            [max(22, v) for v in parse_custom_lengths(custom_lengths_json, count, loop_all, default_window)]
+            [
+                0 if v <= 0 else max(22, v)
+                for v in parse_custom_lengths(
+                    custom_lengths_json,
+                    count,
+                    loop_all,
+                    default_window,
+                    extend_final_clip=extend_final_clip,
+                    allow_zero=True,
+                )
+            ]
             if custom_lengths
             else None
         )
         initial_length = cycle_lengths[0] if cycle_lengths else default_window
-        template_latent, _ = _empty_av_latent(width, height, initial_length)
+        template_latent, _ = _empty_av_latent(width, height, max(22, initial_length))
 
         device = comfy.model_management.intermediate_device()
         clips = []
@@ -291,18 +335,28 @@ class H3VideoFlowSchedule(io.ComfyNode):
         audio_suffix = shared_audio_prompt.strip() if shared_audio_prompt else ""
         ignored_slots = _bypassed_gemini_prompt_slots(getattr(cls, "hidden", None))
 
+        transitions = [
+            {"kind": "bridge", "from": i, "to": i + 1, "slot": f"image_count.prompt_{i + 1}"}
+            for i in range(count - 1)
+        ]
+        if extend_final_clip:
+            transitions.append({"kind": "extend", "from": count - 1, "to": None, "slot": "extend_prompt"})
+        if loop_all:
+            transitions.append({"kind": "loop", "from": count - 1, "to": 0, "slot": "loop_prompt"})
+
         entries = []
-        cycles = count if loop_all else count - 1
-        for index in range(cycles):
-            following = (index + 1) % count
+        for tr in transitions:
             if shared_prompt:
                 prompt = shared_prompt_text
+            elif tr["slot"] in ignored_slots:
+                prompt = ""
+            elif tr["kind"] == "extend":
+                prompt = extend_prompt
+            elif tr["kind"] == "loop":
+                prompt = loop_prompt
             else:
-                slot_name = "loop_prompt" if following == 0 else f"image_count.prompt_{index + 1}"
-                if slot_name in ignored_slots:
-                    prompt = ""
-                else:
-                    prompt = loop_prompt if following == 0 else image_count.get(f"prompt_{index + 1}", "")
+                prompt = image_count.get(f"prompt_{tr['from'] + 1}", "")
+
             if trigger_prefix:
                 base = prompt.strip() if prompt else ""
                 if base:
@@ -313,9 +367,13 @@ class H3VideoFlowSchedule(io.ComfyNode):
             if audio_suffix:
                 head = prompt.strip() if prompt else ""
                 prompt = f"{head}\n\n{audio_suffix}" if head else audio_suffix
-            result = clip.encode_from_tokens_scheduled(
-                clip.tokenize(prompt, images=[outgoing_frames[index], incoming_frames[following]])
+
+            ref_images = (
+                [outgoing_frames[tr["from"]]]
+                if tr["kind"] == "extend"
+                else [outgoing_frames[tr["from"]], incoming_frames[tr["to"]]]
             )
+            result = clip.encode_from_tokens_scheduled(clip.tokenize(prompt, images=ref_images))
             if len(result) != 1:
                 raise ValueError("H3 Video Flow Schedule needs one encoding per transition, without CLIP timestep hooks.")
             context, metadata = result[0]
@@ -324,8 +382,10 @@ class H3VideoFlowSchedule(io.ComfyNode):
         video_flow = {
             "clips": clips,
             "entries": entries,
+            "transitions": [{"kind": tr["kind"], "from": tr["from"], "to": tr["to"]} for tr in transitions],
             "window_frames": default_window,
             "cycle_lengths": cycle_lengths,
+            "extend_final_clip": bool(extend_final_clip),
             "loop_all": bool(loop_all),
             "reanchor_junction": bool(image_count.get("reanchor_junction", False)),
             "width": width,

@@ -22,7 +22,7 @@ entry point. Node schemas and their nearby implementation stay together.
   Flow Continuation Sampler (Beta)**) implementing exact Diffusion-Forcing
   per-frame AV continuation (`_FlowContinuationSamplerImpl`) without
   `KSamplerX0Inpaint` output averaging. Supports any `5 + 17k` context boundary
-  (5, 22, 39, ...), exact carried-audio ODE stepping (`euler`/`heun`),
+  (5, 22, 39, ...), exact carried-audio ODE/SDE stepping (`euler`/`heun`/`er_sde`),
   configurable `locked_frames` + power-of-2 quantized denoise ramps matching
   H3's `ceil(m*256)/256` token mask grid, `BasicGuider`/`CFGGuider`/regional/
   masked guiders, `loop_all`, standalone `previous_latent` extension, and

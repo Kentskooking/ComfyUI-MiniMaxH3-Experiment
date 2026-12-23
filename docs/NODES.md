@@ -449,7 +449,7 @@ completely unchanged.
   `flat`), `ramp_start_denoise`, and `ramp_end_denoise` shape how quickly the
   carried tail becomes overwritable; `audio_ramp_mode` (`match_video`,
   `locked_context`, `free_after_locked`) controls stereo audio carryover;
-  `solver` selects `euler` (Turbo) or `heun` (base non-turbo).
+  `solver` selects `euler` (Turbo), `heun` (2nd-order ODE, 2x NFE), or `er_sde` (mask-aware ER-SDE-3, 1x NFE for 20+ step base models).
 - **Broad guider & chaining support:** works with **BasicGuider**, **CFGGuider**,
   **H3 Regional Attention / Interaction Guider**, and **H3 Masked Conditioning
   Guider**. Accepts `H3 FLF Continuation Schedule (Beta)` + `H3 FLF Motion
@@ -660,9 +660,15 @@ Multi-clip real-video (and mixed video + still image) continuation workflow:
 - Drag **`cycles`** onto **H3 Google Gemini FLF Batch (API Key)** (or Partner)
   to auto-wire clips, prompts, and **H3 Gemini User Guidance**. Multi-frame clips
   automatically send Clip A's last encoded frame and Clip B's first frame to Gemini.
-- Supports **custom lengths** per transition, **trigger word**, **shared prompt**,
-  and **loop all** (pair with **H3 Loop Output Trim** after decoding to trim the
-  duplicated opening context cleanly).
+- Supports **custom lengths** per transition (including **`0` for direct zero-gap
+  seam refinement**, which aligns Clip A's tail and Clip B's head on H3's
+  `(1,4,4,4,4)` phase grid across a `ctx_a + ctx_b - 5` window so motion blends
+  smoothly without inserting a bridge pause), **trigger word**, **shared prompt**,
+  **extend final clip** (adds an open-ended I2V continuation cycle after the last
+  clip using its carried AV tail and final frame, with its own prompt and optional
+  custom extend length; mutually exclusive with **loop all** — toggling one on
+  automatically flips the other off), and **loop all** (pair with **H3 Loop Output
+  Trim** after decoding to trim the duplicated opening context cleanly).
 - **H3 Video Flow Sampler** runs the entire chain in one pass using exact
   per-token Diffusion-Forcing ODE sampling (`_FlowContinuationSamplerImpl`),
   preserving locked outer boundaries across every bridge.
