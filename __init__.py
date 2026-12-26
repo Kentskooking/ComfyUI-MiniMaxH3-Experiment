@@ -14,6 +14,7 @@ from .sampling.flow_continuation import (
     H3FlowBridgeSampler,
     H3FlowContinuationSampler,
 )
+from .sampling.flow_hires import H3FlowContinuationHiresPass
 from .sampling.video_flow_sampler import H3VideoFlowSampler
 from .sampling.custom_sigmas import H3CustomSigmas
 from .sampling.audio_cfg import H3AudioCFG
@@ -93,6 +94,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsRegionalInteractionGuider": H3RegionalInteractionGuider,
     "H3ExperimentsContinuationSampler": H3ContinuationSampler,
     "H3ExperimentsFlowContinuationSampler": H3FlowContinuationSampler,
+    "H3ExperimentsFlowContinuationHiresPass": H3FlowContinuationHiresPass,
     "H3ExperimentsFlowBridgeConditioning": H3FlowBridgeConditioning,
     "H3ExperimentsFlowBridgeSampler": H3FlowBridgeSampler,
     "H3ExperimentsVideoFlowSampler": H3VideoFlowSampler,
@@ -157,6 +159,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsRegionalInteractionGuider": "H3 Regional Interaction Guider (Beta)",
     "H3ExperimentsContinuationSampler": "H3 Continuation Sampler (Beta)",
     "H3ExperimentsFlowContinuationSampler": "H3 Flow Continuation Sampler (Beta)",
+    "H3ExperimentsFlowContinuationHiresPass": "H3 Flow Continuation Hires Pass (Beta)",
     "H3ExperimentsFlowBridgeConditioning": "H3 Flow Bridge Conditioning (Beta)",
     "H3ExperimentsFlowBridgeSampler": "H3 Flow Bridge Sampler (Beta)",
     "H3ExperimentsVideoFlowSampler": "H3 Video Flow Sampler (Beta)",

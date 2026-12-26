@@ -427,7 +427,7 @@ def save_state(state, prefix, prompt=None, extra_pnginfo=None):
     path = target.with_name(f"{target.name}_{uuid.uuid4().hex}_cycle{state['completed_cycles']:04d}.safetensors")
     temporary = path.with_suffix(".tmp")
     metadata = {"format": STATE_FORMAT,
-                "state": json.dumps({key: value for key, value in state.items() if key != "latent"})}
+                "state": json.dumps({key: value for key, value in state.items() if key not in ("latent", "split_hires")})}
     if prompt is not None:
         metadata["prompt"] = json.dumps(prompt)
     if extra_pnginfo is not None and "workflow" in extra_pnginfo:

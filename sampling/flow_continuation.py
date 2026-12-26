@@ -1401,6 +1401,10 @@ class H3FlowContinuationSampler:
                     "default": True,
                     "tooltip": "With loop_all + song_audio, opens a wider free/ramped audio bridge on the final closing cycle so H3 can musically link the outgoing song tail back into its opening.",
                 }),
+                "capture_split_step": ("INT", {
+                    "default": 0, "min": 0, "max": 1000,
+                    "tooltip": "0 disables split capture. Set > 0 (e.g. 5 on an 8-step Turbo schedule or 11 on a 20-step schedule) to capture each cycle's clean x0 estimate right after that step inside continuation_state for H3 Flow Continuation Hires Pass.",
+                }),
             },
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"},
         }
@@ -1440,6 +1444,7 @@ class H3FlowContinuationSampler:
         song_start_seconds=0.0,
         song_audio_denoise=0.0,
         loop_audio_bridge=True,
+        capture_split_step=0,
         prompt=None,
         extra_pnginfo=None,
     ):
@@ -1608,6 +1613,21 @@ class H3FlowContinuationSampler:
                 report.append(f"Song audio: empty or past end at start={song_start_seconds:.2f}s; generating audio freely.")
 
         steps = sigmas.numel() - 1
+        capture_step = min(int(capture_split_step), steps) if (int(capture_split_step) > 0 and steps > 0) else 0
+        capture_idx = capture_step - 1
+        prior_split = (state.get("split_hires") or {}).get("cycles") if (state and not external_seed_history) else None
+        if capture_step > 0 and not external_seed_history:
+            if completed == 0:
+                split_cycles = []
+            elif prior_split is not None and len(prior_split) >= completed:
+                split_cycles = list(prior_split[:completed])
+            else:
+                split_cycles = None
+            report.append(
+                f"Split capture: step {capture_step}/{steps} (sigma={float(sigmas[capture_step].item()):.4f})."
+            )
+        else:
+            split_cycles = None
         progress = comfy.utils.ProgressBar(max(0, cycles - completed) * steps)
         current_guider = copy.copy(guider)
         current_guider.original_conds = guider.original_conds.copy()
@@ -1737,7 +1757,14 @@ class H3FlowContinuationSampler:
                 current_noise = copy.copy(noise)
                 current_noise.seed = (noise.seed + index) % (2**64)
 
+                captured_split = {}
+
                 def callback(step, x0, x, total_steps):
+                    if capture_step > 0 and step == capture_idx and split_cycles is not None:
+                        x0_clean = current_guider.model_patcher.model.process_latent_out(x0.cpu())
+                        v_cap, a_cap = x0_clean.unbind()
+                        captured_split["video"] = v_cap.detach().to(dtype=torch.float32).contiguous()
+                        captured_split["audio"] = a_cap.detach().to(dtype=torch.float32).contiguous()
                     progress.update_absolute((index - completed) * steps + step + 1)
 
                 sample_started = perf_counter()
@@ -1803,6 +1830,21 @@ class H3FlowContinuationSampler:
                     new_state.update(loop_closed=True, loop_window_frames=cycle_window, loop_trim_frames=context)
                 elif is_final and cycle_window != window and not has_custom_lengths:
                     new_state["final_window_frames"] = cycle_window
+                if capture_step > 0 and split_cycles is not None and "video" in captured_split:
+                    split_cycles.append({
+                        "video": captured_split["video"],
+                        "audio": captured_split["audio"],
+                        "window_frames": int(cycle_window),
+                        "start_frame": int(start),
+                        "closing": bool(closing),
+                        "opening_editable_a": int(suffix_plan["opening_editable_a"]) if suffix_plan is not None else 0,
+                    })
+                    new_state["split_hires"] = {
+                        "capture_step": int(capture_step),
+                        "split_sigma": float(sigmas[capture_step].item()),
+                        "low_sigmas": [float(v) for v in sigmas[capture_step:].detach().cpu().tolist()],
+                        "cycles": list(split_cycles),
+                    }
                 state = new_state
 
                 if not external_seed_history:

@@ -1,5 +1,7 @@
 import json
 
+import torch
+
 from comfy_api.latest import io
 from comfy_extras.nodes_minimax_h3 import _empty_av_latent, _resize
 
@@ -179,8 +181,12 @@ class H3FLFContinuationSchedule(io.ComfyNode):
         )
         initial_length = cycle_lengths[0] if cycle_lengths else length
         latent, frames = _empty_av_latent(width, height, initial_length)
-        images, anchors = [], []
+        images, anchors, source_images_u8 = [], [], []
         for index in range(1, count + 1):
+            raw_image = image_count["images"][f"image_{index}"][:1, ..., :3]
+            source_images_u8.append(
+                raw_image.detach().to("cpu", dtype=torch.float32).clamp(0.0, 1.0).mul(255.0).round().to(torch.uint8).contiguous()
+            )
             # Keep native first/follower crops, then reuse each shared image unchanged.
             image = _resize(image_count["images"][f"image_{index}"][:1], width, height,
                             "disabled" if index == 1 else "center")
@@ -220,7 +226,12 @@ class H3FLFContinuationSchedule(io.ComfyNode):
                 {"resolved_frame_index": entry_frames - 1, "latent": anchors[following]},
             ]}])
         context, metadata = entries[0]
-        schedule = {"distribution": "per_cycle", "entries": entries, "frame_chain": True}
+        schedule = {
+            "distribution": "per_cycle",
+            "entries": entries,
+            "frame_chain": True,
+            "source_images_u8": source_images_u8,
+        }
         if loop_all:
             schedule["loop_all"] = True
         if cycle_lengths is not None:

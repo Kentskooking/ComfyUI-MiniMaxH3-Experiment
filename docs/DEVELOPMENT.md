@@ -28,8 +28,21 @@ entry point. Node schemas and their nearby implementation stay together.
   masked guiders, `loop_all`, standalone `previous_latent` extension, and
   optional chunk-encoded `song_audio` + `audio_vae` (`encode_song_span_chunked`
   with bounded 8s chunks + 1s causal lead-in and wider `loop_audio_bridge` on
-  closing cycles). `conditioning/flf_chain.py` + `web/flf_chain.js` also expose
-  optional `shared_audio_prompt` appended to every transition before Qwen encoding.
+  closing cycles). Also exposes optional `capture_split_step` (`5` on 8-step
+  Turbo / `11` on 20-step) to capture per-cycle clean `x0` latents into
+  `continuation_state["split_hires"]` (`save_state` excludes it from checkpoint
+  JSON). `conditioning/flf_chain.py` + `web/flf_chain.js` also expose optional
+  `shared_audio_prompt` appended to every transition before Qwen encoding and
+  retain CPU `uint8` `source_images_u8` for full-res Pass 2 re-anchoring.
+- `sampling/flow_hires.py`: `H3ExperimentsFlowContinuationHiresPass` (**H3 Flow
+  Continuation Hires Pass (Beta)**) performs per-cycle windowed `<= 4x`-area
+  latent upscaling (`minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors`),
+  re-encodes `source_images_u8` at target resolution via `video_vae` with zero
+  Qwen reload, carries finished high-res tails across cycle junctions (and
+  finished high-res openings on `loop_all` closing cycles), seeds unconstrained
+  `m=1.0` bodies from each cycle's upscaled split `x0`, and locks Pass 1 audio
+  by default (`audio_mode="lock_pass1"`). See [latent hires upscaling](LATENT_HIRES_UPSCALING.md)
+  for proven split/sigma recipes, benchmarks, and saved workflows.
 - `sampling/bypass_lora.py`: V3 node `H3ExperimentsBypassLoRA` (**H3 Bypass LoRA
   Loader**) providing chainable float-bypass LoRA loading without base-weight
   dequantization or stochastic requantization. Tracks an immutable stack in
