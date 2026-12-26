@@ -188,7 +188,17 @@ class H3VideoFlowSampler:
         progress = comfy.utils.ProgressBar(total_cycles * steps)
         device = comfy.model_management.intermediate_device()
 
-        if clips[0]["kind"] == "video":
+        transitions = schedule.get("transitions")
+        if not transitions:
+            transitions = [
+                {"kind": "loop" if (loop_all and i == len(entries) - 1) else "bridge",
+                 "from": min(i, len(clips) - 1),
+                 "to": (i + 1) % len(clips)}
+                for i in range(len(entries))
+            ]
+
+        has_extend_open = bool(transitions and transitions[0]["kind"] == "extend_open")
+        if clips[0]["kind"] == "video" and not has_extend_open:
             chain = clips[0]["latent"]
             chain_frames = int(clips[0]["frames"])
             opening_latent = clips[0]["latent"]
@@ -202,24 +212,16 @@ class H3VideoFlowSampler:
         loop_trim_frames = 0
         report = []
 
-        transitions = schedule.get("transitions")
-        if not transitions:
-            transitions = [
-                {"kind": "loop" if (loop_all and i == len(entries) - 1) else "bridge",
-                 "from": min(i, len(clips) - 1),
-                 "to": (i + 1) % len(clips)}
-                for i in range(len(entries))
-            ]
-
         for index in range(total_cycles):
             tr = transitions[index]
             tr_kind = tr["kind"]
-            from_index = int(tr["from"])
+            from_index = tr.get("from")
             next_index = tr.get("to")
-            cur_clip = clips[from_index]
+            cur_clip = clips[int(from_index)] if from_index is not None else None
             next_clip = clips[int(next_index)] if next_index is not None else None
             is_closing = tr_kind == "loop"
             is_extend = tr_kind == "extend"
+            is_extend_open = tr_kind == "extend_open"
             req_window = int(cycle_lengths[index]) if cycle_lengths else default_window
 
             entry_ctx, entry_meta = entries[index]
@@ -237,13 +239,40 @@ class H3VideoFlowSampler:
             ctx_a = 0
             ctx_b = 0
 
-            if chain is None:
+            if is_extend_open:
+                # Cycle 0 open-ended lead-in blending into Clip 1's opening context (or landing on still Image 1).
+                if next_clip["kind"] == "image":
+                    window = _snap_bridge_grid(req_window, 22)
+                    keyframes.append({"resolved_frame_index": window - 1, "latent": next_clip["anchor"]})
+                    target = _make_template(next_clip["anchor"], tmpl_audio, window, audio_tick(window))
+                    mode_tag = f"extend open->img ({window}f)"
+                else:
+                    b_video, b_audio = av_streams(next_clip["latent"])
+                    b_frames = int(next_clip["frames"])
+                    ctx_b = _fit_clip_context(context_frames, b_frames)
+                    window = _snap_bridge_grid(req_window, ctx_b + 17)
+                    gap = window - ctx_b
+                    total_frames = gap + b_frames
+                    win_ticks = audio_tick(total_frames) - b_audio.shape[-1] + audio_tick(ctx_b)
+                    target = _make_suffix_target(b_video, b_audio, window, win_ticks)
+                    suffix_plan = apply_flow_loop_suffix(
+                        target,
+                        next_clip["latent"],
+                        ctx_b,
+                        locked_frames,
+                        ramp_curve=ramp_curve,
+                        ramp_start_denoise=ramp_start_denoise,
+                        ramp_end_denoise=ramp_end_denoise,
+                        audio_ramp_mode=audio_ramp_mode,
+                    )
+                    mode_tag = f"extend open (+{gap}f before clip {b_frames}f, ctxB={ctx_b}f)"
+            elif chain is None:
                 # Cycle 0 starting from a still image anchor.
                 keyframes.append({"resolved_frame_index": 0, "latent": cur_clip["anchor"]})
                 if next_clip["kind"] == "image":
                     window = _snap_bridge_grid(req_window, 22)
                     keyframes.append({"resolved_frame_index": window - 1, "latent": next_clip["anchor"]})
-                    target = _make_template(tmpl_video, tmpl_audio, window, audio_tick(window))
+                    target = _make_template(next_clip["anchor"], tmpl_audio, window, audio_tick(window))
                     mode_tag = f"img->img ({window}f)"
                 else:
                     b_video, b_audio = av_streams(next_clip["latent"])
@@ -506,7 +535,7 @@ class H3VideoFlowSampler:
             sampled = {"samples": samples.to(device=device)}
 
             err_note = ""
-            if chain is None:
+            if is_extend_open or chain is None:
                 if next_clip["kind"] == "image":
                     chain = sampled
                     chain_frames = frame_count(av_streams(chain)[0])
@@ -538,10 +567,12 @@ class H3VideoFlowSampler:
                 chain_frames = frame_count(av_streams(chain)[0])
                 err_note = f" | lock err A(v={pv_err:.3g}, a={pa_err:.3g})"
 
-            if is_extend:
-                label = f"Extend {index + 1} (after clip {from_index + 1})"
+            if is_extend_open:
+                label = f"Extend {index + 1} (before clip {int(next_index) + 1})"
+            elif is_extend:
+                label = f"Extend {index + 1} (after clip {int(from_index) + 1})"
             else:
-                label = f"Bridge {index + 1} (clip {from_index + 1}->{int(next_index) + 1})"
+                label = f"Bridge {index + 1} (clip {int(from_index) + 1}->{int(next_index) + 1})"
             line = (
                 f"{label}: {mode_tag}, win={window}f | "
                 f"total {chain_frames}f ({chain_frames / FPS:.3f}s){err_note} | {elapsed:.2f}s"

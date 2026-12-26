@@ -261,9 +261,12 @@ class VideoFlowTests(unittest.TestCase):
         self.assertIn("lock err A(v=0, a=0) B(v=0, a=0)", report)
 
     def test_extend_final_clip_single_image_i2v_custom_lengths_and_loop_combo(self):
-        # Optional inputs keep backward-compatible ordering: extend_final_clip & extend_prompt follow missing_audio.
+        # Optional inputs keep backward-compatible ordering: new extend_opening inputs append after extend_prompt.
         optional_keys = list(self.schedule.GET_NODE_INFO_V1()["input"]["optional"].keys())
-        self.assertEqual(optional_keys[-3:], ["missing_audio", "extend_final_clip", "extend_prompt"])
+        self.assertEqual(
+            optional_keys[-5:],
+            ["missing_audio", "extend_final_clip", "extend_prompt", "extend_opening_clip", "extend_opening_prompt"],
+        )
 
         c1 = _make_video(56, 0.20)
         c2 = _make_video(56, 0.60)
@@ -308,7 +311,7 @@ class VideoFlowTests(unittest.TestCase):
         self.assertIn("lock err A(v=0, a=0)", report)
 
         # extend_final_clip and loop_all are mutually exclusive because loop_all cannot see the extend's end frame.
-        with self.assertRaisesRegex(ValueError, "Cannot enable both extend_final_clip and loop_all"):
+        with self.assertRaisesRegex(ValueError, "Cannot enable both loop_all and extend_opening_clip / extend_final_clip"):
             self._run_schedule(
                 [c1, c2],
                 prompts=["bridge 1 to 2"],
@@ -416,6 +419,126 @@ class VideoFlowTests(unittest.TestCase):
             self.sampler.sample(
                 self.noise, self._guider(pos_bad), self.sigmas, tmpl_bad,
                 cycles=cyc_bad, context_frames=5, locked_frames=5,
+            )
+
+    def test_extend_opening_clip_alone_both_extends_still_clip1_and_loop_guard(self):
+        c1 = _make_video(56, 0.20)  # first frame 0.200, last frame 0.255
+        c2 = _make_video(56, 0.60)  # first frame 0.600, last frame 0.655
+
+        # 1. Opening extend alone on video clips.
+        clip, pos, tmpl, cycles = self._run_schedule(
+            [c1, c2],
+            prompts=["bridge 1 to 2"],
+            length=73,
+            trigger_word="Anim2D, ",
+            shared_audio_prompt="soft wind",
+            extend_opening_clip=True,
+            extend_opening_prompt="camera pans into scene",
+        )
+        self.assertEqual(cycles, 2)
+        self.assertEqual(len(clip.calls), 2)
+        # Cycle 0 (extend_open) gets 1 reference frame (Clip 1 first frame = 0.200).
+        self.assertEqual(len(clip.calls[0][1]), 1)
+        self.assertAlmostEqual(clip.calls[0][1][0], 0.20, places=2)
+        self.assertEqual(clip.calls[0][0], "Anim2D, camera pans into scene\n\nsoft wind")
+        # Cycle 1 (bridge 1->2) gets 2 reference frames (c1 last, c2 first).
+        self.assertEqual(len(clip.calls[1][1]), 2)
+        self.assertEqual(clip.calls[1][0], "Anim2D, bridge 1 to 2\n\nsoft wind")
+
+        out, state, report = self.sampler.sample(
+            self.noise,
+            self._guider(pos),
+            self.sigmas,
+            tmpl,
+            cycles=cycles,
+            context_frames=22,
+            locked_frames=5,
+            solver="er_sde",
+        )
+        v, a = c.av_streams(out)
+        # Cycle 0 (extend_open): (73 - 22) + 56 = 107f; Cycle 1 (bridge): 107 + (73 - 44) + 56 = 192f.
+        self.assertEqual(state["frames"], 192)
+        self.assertEqual(c.frame_count(v), 192)
+        self.assertEqual(a.shape[-1], c.audio_tick(192))
+        self.assertFalse(state["loop_closed"])
+        self.assertTrue(torch.isfinite(v).all() and torch.isfinite(a).all())
+        self.assertIn("Extend 1 (before clip 1): extend open (+51f before clip 56f, ctxB=22f), win=73f", report)
+        self.assertIn("lock err B(v=0, a=0)", report)
+        self.assertIn("Bridge 2 (clip 1->2)", report)
+
+        # 2. Both extend_opening_clip AND extend_final_clip enabled with custom lengths + zero-gap interior seam.
+        clip_both, pos_both, tmpl_both, cyc_both = self._run_schedule(
+            [c1, c2],
+            prompts=["seam 1 to 2"],
+            length=0,
+            extend_opening_clip=True,
+            extend_opening_prompt="fade in before clip 1",
+            extend_final_clip=True,
+            extend_prompt="drift away after clip 2",
+            custom_lengths=True,
+            custom_lengths_json='{"extend_open": 73, "1": 0, "extend": 124}',
+        )
+        self.assertEqual(cyc_both, 3)
+        self.assertEqual([len(call[1]) for call in clip_both.calls], [1, 2, 1])
+        self.assertAlmostEqual(clip_both.calls[0][1][0], 0.20, places=2)
+        self.assertAlmostEqual(clip_both.calls[2][1][0], 0.655, places=2)
+
+        out_both, state_both, rep_both = self.sampler.sample(
+            self.noise,
+            self._guider(pos_both),
+            self.sigmas,
+            tmpl_both,
+            cycles=cyc_both,
+            context_frames=22,
+            locked_frames=5,
+        )
+        vb, ab = c.av_streams(out_both)
+        # Cycle 0 (extend_open 73f): 51 + 56 = 107f;
+        # Cycle 1 (zero-gap seam): 107 - 5 + 56 = 158f;
+        # Cycle 2 (extend_final 124f): (158 - 22) + 124 = 260f.
+        self.assertEqual(state_both["frames"], 260)
+        self.assertEqual(c.frame_count(vb), 260)
+        self.assertEqual(ab.shape[-1], c.audio_tick(260))
+        self.assertIn("Extend 1 (before clip 1)", rep_both)
+        self.assertIn("zero-gap", rep_both)
+        self.assertIn("Extend 3 (after clip 2)", rep_both)
+
+        # 3. Opening extend when Clip 1 is a still image ([img1, vid2]).
+        img_start = _make_video(1, 0.15)
+        _, pos_img, tmpl_img, cyc_img = self._run_schedule(
+            [img_start, c2],
+            prompts=["from still into clip 2"],
+            length=73,
+            extend_opening_clip=True,
+            extend_opening_prompt="approach still frame",
+        )
+        self.assertEqual(cyc_img, 2)
+        out_img, state_img, rep_img = self.sampler.sample(
+            self.noise,
+            self._guider(pos_img),
+            self.sigmas,
+            tmpl_img,
+            cycles=cyc_img,
+            context_frames=22,
+            locked_frames=5,
+        )
+        vi, ai = c.av_streams(out_img)
+        # Cycle 0 (extend open->img): 73f; Cycle 1 (vid->vid bridge): 73 + (73 - 44) + 56 = 158f.
+        self.assertEqual(state_img["frames"], 158)
+        self.assertEqual(c.frame_count(vi), 158)
+        self.assertEqual(ai.shape[-1], c.audio_tick(158))
+        self.assertIn("extend open->img (73f)", rep_img)
+
+        # 4. extend_opening_clip + loop_all raises ValueError.
+        with self.assertRaisesRegex(ValueError, "Cannot enable both loop_all and extend_opening_clip / extend_final_clip"):
+            self._run_schedule(
+                [c1, c2],
+                prompts=["bridge 1 to 2"],
+                length=73,
+                extend_opening_clip=True,
+                extend_opening_prompt="intro",
+                loop_all=True,
+                loop_prompt="loop back",
             )
 
 

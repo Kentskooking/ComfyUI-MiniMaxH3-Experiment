@@ -664,11 +664,15 @@ Multi-clip real-video (and mixed video + still image) continuation workflow:
   seam refinement**, which aligns Clip A's tail and Clip B's head on H3's
   `(1,4,4,4,4)` phase grid across a `ctx_a + ctx_b - 5` window so motion blends
   smoothly without inserting a bridge pause), **trigger word**, **shared prompt**,
-  **extend final clip** (adds an open-ended I2V continuation cycle after the last
-  clip using its carried AV tail and final frame, with its own prompt and optional
-  custom extend length; mutually exclusive with **loop all** — toggling one on
-  automatically flips the other off), and **loop all** (pair with **H3 Loop Output
-  Trim** after decoding to trim the duplicated opening context cleanly).
+  **extend opening clip** (adds an open-ended lead-in cycle before Clip 1 that
+  blends smoothly into Clip 1's opening AV context and first frame, with its own
+  prompt and optional custom opening length), **extend final clip** (adds an
+  open-ended I2V continuation cycle after the last clip using its carried AV tail
+  and final frame, with its own prompt and optional custom final length), and
+  **loop all** (pair with **H3 Loop Output Trim** after decoding to trim the
+  duplicated opening context cleanly; **loop all** is mutually exclusive with both
+  extend toggles — turning either extend on flips **loop all** off, and turning
+  **loop all** on flips both extend toggles off without losing saved prompts).
 - **H3 Video Flow Sampler** runs the entire chain in one pass using exact
   per-token Diffusion-Forcing ODE sampling (`_FlowContinuationSamplerImpl`),
   preserving locked outer boundaries across every bridge.

@@ -10,7 +10,15 @@ def snap_h3_length(value):
     return min(3600, 5 + 17 * max(0, round((int(value) - 5) / 17)))
 
 
-def parse_custom_lengths(raw_json, count, loop_all, fallback_length, extend_final_clip=False, allow_zero=False):
+def parse_custom_lengths(
+    raw_json,
+    count,
+    loop_all,
+    fallback_length,
+    extend_final_clip=False,
+    allow_zero=False,
+    extend_opening_clip=False,
+):
     def _snap(val, can_zero):
         if can_zero and int(val) <= 0:
             return 0
@@ -28,6 +36,9 @@ def parse_custom_lengths(raw_json, count, loop_all, fallback_length, extend_fina
             raise ValueError("custom_lengths_json must decode to a JSON object mapping transition keys to frame counts.")
         parsed = data
     lengths = []
+    if extend_opening_clip:
+        value = parsed.get("extend_open", extend_default)
+        lengths.append(_snap(value, False))
     for index in range(1, count):
         value = parsed.get(str(index), default_len)
         lengths.append(_snap(value, allow_zero))

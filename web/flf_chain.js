@@ -16,7 +16,7 @@ const isScheduleNode = node => {
     const type = node?.comfyClass || node?.constructor?.comfyClass || node?.type;
     return type === FLF_SCHEDULE || type === VIDEO_FLOW_SCHEDULE;
 };
-const promptName = /^(image_count\.prompt_\d+|loop_prompt|extend_prompt)$/;
+const promptName = /^(image_count\.prompt_\d+|loop_prompt|extend_prompt|extend_opening_prompt)$/;
 const imageInputPattern = /^image_count\.images\.image_(\d+)$/;
 const audioInputPattern = /^image_count\.audio_(\d+)$/;
 
@@ -254,21 +254,20 @@ export function syncMediaOnCountChange(node, options = {}) {
     return autoConnectMedia(node, options);
 }
 
-function snapLength(value, fallback = 56, allowZero = false) {
+function snapLength(value, fallback = 56, allowZero = false, minGrid = allowZero ? 22 : 5) {
     const n = Number(value);
     const base = Number.isFinite(n) ? n : fallback;
     if (allowZero && base <= 0) return 0;
-    const minGrid = allowZero ? 22 : 5;
     return Math.min(3592, Math.max(minGrid, 5 + 17 * Math.max(0, Math.floor((base - 5) / 17 + 0.5))));
 }
 
-function stepLength(current, dir, allowZero = false) {
-    const cur = snapLength(current, allowZero ? 107 : 56, allowZero);
+function stepLength(current, dir, allowZero = false, minGrid = allowZero ? 22 : 5) {
+    const cur = snapLength(current, allowZero ? 107 : 56, allowZero, minGrid);
     if (allowZero) {
-        if (dir > 0) return cur <= 0 ? 22 : snapLength(cur + 17, 22, true);
-        if (dir < 0) return cur <= 22 ? 0 : snapLength(cur - 17, 22, true);
+        if (dir > 0) return cur <= 0 ? 22 : snapLength(cur + 17, 22, true, 22);
+        if (dir < 0) return cur <= 22 ? 0 : snapLength(cur - 17, 22, true, 22);
     }
-    return snapLength(cur + dir * 17, 56, false);
+    return snapLength(cur + dir * 17, Math.max(minGrid, 56), false, minGrid);
 }
 
 function widgetNames(count, videoFlow = false) {
@@ -276,7 +275,7 @@ function widgetNames(count, videoFlow = false) {
         ...Array.from({ length: count - 1 }, (_, i) => `image_count.prompt_${i + 1}`),
         "image_count.reanchor_junction", "shared_prompt", "shared_prompt_text", "loop_all", "loop_prompt",
         "shared_audio_prompt", "trigger_word", "custom_lengths", "custom_lengths_json"];
-    if (videoFlow) names.push("missing_audio", "extend_final_clip", "extend_prompt");
+    if (videoFlow) names.push("missing_audio", "extend_final_clip", "extend_prompt", "extend_opening_clip", "extend_opening_prompt");
     return names;
 }
 
@@ -296,7 +295,10 @@ function hydrateLengths(node) {
         if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             const saved = node.properties.h3_flf_lengths ??= {};
             for (const [key, value] of Object.entries(parsed)) {
-                saved[key] = snapLength(value, 56, videoFlow && key !== "extend");
+                const isExtendKey = key === "extend" || key === "extend_open";
+                const allowZero = videoFlow && !isExtendKey;
+                const minGrid = videoFlow ? 22 : 5;
+                saved[key] = snapLength(value, 56, allowZero, minGrid);
             }
         }
     } catch {
@@ -310,18 +312,26 @@ function syncCustomLengthsJson(node) {
     const videoFlow = isVideoFlowNode(node);
     const count = Number(node.widgets.find(widget => widget.name === "image_count")?.value ?? 2);
     const useLoop = node.widgets.find(widget => widget.name === "loop_all")?.value === true;
+    const useExtendOpen = videoFlow && node.widgets.find(widget => widget.name === "extend_opening_clip")?.value === true;
     const useExtend = videoFlow && node.widgets.find(widget => widget.name === "extend_final_clip")?.value === true;
     const rawDefault = node.widgets.find(widget => widget.name === "length")?.value ?? 56;
     const defaultLen = snapLength(rawDefault, 56, videoFlow);
     const extendDefault = defaultLen > 0 ? defaultLen : 107;
     const saved = node.properties.h3_flf_lengths ??= {};
     const payload = {};
+    if (useExtendOpen) {
+        payload.extend_open = Object.hasOwn(saved, "extend_open")
+            ? snapLength(saved.extend_open, extendDefault, false, 22)
+            : extendDefault;
+    }
     for (let index = 1; index < count; index++) {
         const key = String(index);
         payload[key] = Object.hasOwn(saved, key) ? snapLength(saved[key], defaultLen, videoFlow) : defaultLen;
     }
     if (useExtend) {
-        payload.extend = Object.hasOwn(saved, "extend") ? snapLength(saved.extend, extendDefault, false) : extendDefault;
+        payload.extend = Object.hasOwn(saved, "extend")
+            ? snapLength(saved.extend, extendDefault, false, 22)
+            : extendDefault;
     }
     if (useLoop) {
         payload.loop = Object.hasOwn(saved, "loop") ? snapLength(saved.loop, defaultLen, videoFlow) : defaultLen;
@@ -329,12 +339,12 @@ function syncCustomLengthsJson(node) {
     jsonWidget.value = JSON.stringify(payload);
 }
 
-function getTransitionLengthWidget(node, key, label, initialValue, allowZero = false) {
+function getTransitionLengthWidget(node, key, label, initialValue, allowZero = false, minGrid = allowZero ? 22 : 5) {
     const cache = node.h3FLFLengthWidgets ??= {};
     let lengthWidget = cache[key];
     if (!lengthWidget) {
         const name = `h3_flf_length_${key}`;
-        const options = { min: allowZero ? 0 : 5, max: 3592, step: 170, step2: 17, precision: 0, serialize: false };
+        const options = { min: allowZero ? 0 : minGrid, max: 3592, step: 170, step2: 17, precision: 0, serialize: false };
         if (typeof node.addWidget === "function") {
             lengthWidget = node.addWidget("number", name, initialValue, () => {}, options);
             const idx = node.widgets.indexOf(lengthWidget);
@@ -351,11 +361,12 @@ function getTransitionLengthWidget(node, key, label, initialValue, allowZero = f
             };
         }
         lengthWidget.h3AllowZero = allowZero;
+        lengthWidget.h3MinGrid = minGrid;
         steppedWidget(
             node,
             lengthWidget,
-            value => snapLength(value, 56, lengthWidget.h3AllowZero),
-            (value, direction) => stepLength(value, direction, lengthWidget.h3AllowZero),
+            value => snapLength(value, 56, lengthWidget.h3AllowZero, lengthWidget.h3MinGrid),
+            (value, direction) => stepLength(value, direction, lengthWidget.h3AllowZero, lengthWidget.h3MinGrid),
             snapped => {
                 (node.properties.h3_flf_lengths ??= {})[key] = snapped;
                 syncCustomLengthsJson(node);
@@ -366,8 +377,9 @@ function getTransitionLengthWidget(node, key, label, initialValue, allowZero = f
         cache[key] = lengthWidget;
     }
     lengthWidget.h3AllowZero = allowZero;
+    lengthWidget.h3MinGrid = minGrid;
     lengthWidget.options ??= {};
-    lengthWidget.options.min = allowZero ? 0 : 5;
+    lengthWidget.options.min = allowZero ? 0 : minGrid;
     lengthWidget.options.max = 3592;
     lengthWidget.options.step = 170;
     lengthWidget.options.step2 = 17;
@@ -388,9 +400,11 @@ function rebuildSections(node) {
     const customLengths = node.widgets.find(widget => widget.name === "custom_lengths");
     const customLengthsJson = node.widgets.find(widget => widget.name === "custom_lengths_json");
     const missingAudio = node.widgets.find(widget => widget.name === "missing_audio");
+    const extendOpen = node.widgets.find(widget => widget.name === "extend_opening_clip");
     const extendFinal = node.widgets.find(widget => widget.name === "extend_final_clip");
     const videoFlow = isVideoFlowNode(node);
     const useLoop = loop?.value === true;
+    const useExtendOpen = videoFlow && extendOpen?.value === true;
     const useExtend = videoFlow && extendFinal?.value === true;
     const useShared = shared?.value === true;
     const useCustomLengths = customLengths?.value === true;
@@ -430,7 +444,7 @@ function rebuildSections(node) {
     const defaultLen = snapLength(globalLength?.value ?? 56, 56, videoFlow);
     const extendDefaultLen = defaultLen > 0 ? defaultLen : 107;
     const count = Number(node.widgets.find(widget => widget.name === "image_count").value);
-    const controls = [reanchor, shared, loop, customLengths, customLengthsJson, missingAudio, extendFinal, triggerWord, sharedText, sharedAudio].filter(Boolean);
+    const controls = [reanchor, shared, loop, customLengths, customLengthsJson, missingAudio, extendOpen, extendFinal, triggerWord, sharedText, sharedAudio].filter(Boolean);
     const prompts = node.widgets.filter(widget => promptName.test(widget.name));
     const setupPromptWidget = (prompt, hidden) => {
         if (!prompt) return;
@@ -453,9 +467,40 @@ function rebuildSections(node) {
         prompt.hidden = hidden;
         prompt.computeLayoutSize = () => ({ minHeight: 140, maxHeight: 200 });
     };
+    const extendOpenPrompt = prompts.find(widget => widget.name === "extend_opening_prompt");
     const extendPrompt = prompts.find(widget => widget.name === "extend_prompt");
     node.widgets = node.widgets.filter(widget => !controls.includes(widget) && !prompts.includes(widget));
     node.widgets.push(...controls);
+    if (videoFlow) {
+        if (extendOpenPrompt) setupPromptWidget(extendOpenPrompt, useShared || !useExtendOpen);
+        if (useExtendOpen) {
+            node.widgets.push({
+                type: "h3_flf_header", name: "h3_flf_extend_open", index: 0,
+                serialize: false, options: { serialize: false },
+                computeSize: width => [width, 30],
+                draw(ctx, _node, width, y) {
+                    ctx.save();
+                    ctx.strokeStyle = "#5e777f";
+                    ctx.beginPath(); ctx.moveTo(12, y + 3); ctx.lineTo(width - 12, y + 3); ctx.stroke();
+                    ctx.fillStyle = "#d3e7ec";
+                    ctx.font = "bold 13px sans-serif";
+                    ctx.fillText(
+                        `OPENING  /  ${useShared ? "Shared extend before clip 1" : "Extend before clip 1"}`,
+                        14,
+                        y + 21,
+                    );
+                    ctx.restore();
+                },
+            });
+            if (useCustomLengths) {
+                const val = Object.hasOwn(savedLengths, "extend_open")
+                    ? snapLength(savedLengths.extend_open, extendDefaultLen, false, 22)
+                    : extendDefaultLen;
+                node.widgets.push(getTransitionLengthWidget(node, "extend_open", "Extend opening length", val, false, 22));
+            }
+        }
+        if (extendOpenPrompt) node.widgets.push(extendOpenPrompt);
+    }
     for (let index = 1; index <= count; index++) {
         const prompt = prompts.find(widget => widget.name === (index === count ? "loop_prompt" : `image_count.prompt_${index}`));
         setupPromptWidget(prompt, useShared || (index === count && !useLoop));
@@ -496,8 +541,10 @@ function rebuildSections(node) {
         node.widgets.push(header);
         if (index === count && videoFlow) {
             if (useCustomLengths && useExtend) {
-                const val = Object.hasOwn(savedLengths, "extend") ? snapLength(savedLengths.extend, extendDefaultLen, false) : extendDefaultLen;
-                node.widgets.push(getTransitionLengthWidget(node, "extend", "Extend length", val, false));
+                const val = Object.hasOwn(savedLengths, "extend")
+                    ? snapLength(savedLengths.extend, extendDefaultLen, false, 22)
+                    : extendDefaultLen;
+                node.widgets.push(getTransitionLengthWidget(node, "extend", "Extend final length", val, false, 22));
             }
             if (extendPrompt) node.widgets.push(extendPrompt);
             if (useCustomLengths && useLoop) {
@@ -550,7 +597,7 @@ app.registerExtension({
                 });
                 return result;
             };
-            for (const control of this.widgets.filter(widget => ["shared_prompt", "loop_all", "custom_lengths", "extend_final_clip"].includes(widget.name))) {
+            for (const control of this.widgets.filter(widget => ["shared_prompt", "loop_all", "custom_lengths", "extend_opening_clip", "extend_final_clip"].includes(widget.name))) {
                 const callback = control.callback;
                 control.callback = (...args) => {
                     rememberPrompts(this);
@@ -558,16 +605,18 @@ app.registerExtension({
                     if (videoFlow && !this.h3MutatingToggle) {
                         this.h3MutatingToggle = true;
                         try {
-                            if (control.name === "extend_final_clip" && control.value === true) {
+                            if ((control.name === "extend_opening_clip" || control.name === "extend_final_clip") && control.value === true) {
                                 const loopWidget = this.widgets.find(w => w.name === "loop_all");
                                 if (loopWidget?.value === true) {
                                     loopWidget.value = false;
                                     loopWidget.callback?.(false);
                                 }
                             } else if (control.name === "loop_all" && control.value === true) {
-                                const extendWidget = this.widgets.find(w => w.name === "extend_final_clip");
-                                if (extendWidget?.value === true) {
-                                    extendWidget.value = false;
+                                for (const name of ["extend_opening_clip", "extend_final_clip"]) {
+                                    const extendWidget = this.widgets.find(w => w.name === name);
+                                    if (extendWidget?.value === true) {
+                                        extendWidget.value = false;
+                                    }
                                 }
                             }
                         } finally {
@@ -661,6 +710,7 @@ app.registerExtension({
             arrange.apply(this, arguments);
             let changed = false;
             for (const header of this.widgets.filter(widget => widget.type === "h3_flf_header")) {
+                if (!header.index) continue;
                 const input = this.inputs.find(slot => slot.name === `image_count.images.image_${header.index}`);
                 if (input) {
                     const y = header.y + 38;
