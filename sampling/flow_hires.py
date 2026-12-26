@@ -38,6 +38,19 @@ from .flow_continuation import (
 from .regional_attention import join_conditioning
 
 
+def _seed_hires_stream(target, upscaled, mask):
+    """Crossfade editable ramp tokens (0 < mask < 1) into upscaled Pass-1 x0 and fill m==1 body tokens."""
+    src = upscaled.to(device=target.device, dtype=target.dtype)
+    m = mask.to(device=target.device, dtype=torch.float32)
+    full = m >= 1.0 - 1e-6
+    ramp = (m > 0.0) & (~full)
+    if bool(ramp.any()):
+        blended = (target.to(torch.float32) * (1.0 - m) + src.to(torch.float32) * m).to(target.dtype)
+        target.copy_(torch.where(ramp, blended, target))
+    if bool(full.any()):
+        target.copy_(torch.where(full, src, target))
+
+
 def _resolve_target_size(src_lat_h, src_lat_w, upscale_area_factor, width, height):
     src_w = int(src_lat_w) * 16
     src_h = int(src_lat_h) * 16
@@ -487,21 +500,17 @@ class H3FlowContinuationHiresPass:
                     target_video, target_audio = av_streams(target)
                     video_mask, audio_mask = target["noise_mask"].tensors
 
-                    # Seed the unconstrained m==1.0 body from this cycle's upscaled split x0,
-                    # keeping carried 2K prefix (and 2K opening suffix if closing) intact.
-                    vt_ctx = plan["video_steps"]
-                    body_end_v = target_video.shape[2] - vt_ctx if closing else target_video.shape[2]
-                    if body_end_v > vt_ctx:
-                        target_video[:, :, vt_ctx:body_end_v] = up_v[:, :, vt_ctx:body_end_v].to(target_video)
+                    # Crossfade editable ramp tokens (0 < m < 1) smoothly from carried 2K context into
+                    # this cycle's upscaled Pass-1 split x0, while keeping locked m==0 anchors bit-exact
+                    # and seeding the m==1 body directly from upscaled split x0.
+                    _seed_hires_stream(target_video, up_v, video_mask)
 
                     at_ctx = plan["audio_steps"]
                     if audio_mode == "lock_pass1":
                         target_audio[..., at_ctx:] = pass1_cyc_a[..., at_ctx:].to(target_audio)
                         audio_mask.zero_()
                     else:
-                        body_end_a = target_audio.shape[-1] - audio_tick(context) if closing else target_audio.shape[-1]
-                        if body_end_a > at_ctx:
-                            target_audio[..., at_ctx:body_end_a] = split_cyc_a[..., at_ctx:body_end_a].to(target_audio)
+                        _seed_hires_stream(target_audio, split_cyc_a, audio_mask)
                 else:
                     target_video = up_v.clone()
                     video_mask = target_video.new_ones((1, 1, *target_video.shape[2:]), dtype=torch.float32)

@@ -238,6 +238,7 @@ class FlowHiresTests(unittest.TestCase):
         p1_state["split_hires"]["cycles"][1]["video"].fill_(3.25)
 
         seen_targets = []
+        seen_outputs = []
         orig_sample = fc._FlowContinuationSamplerImpl.sample
 
         def spy_sample(self_sampler, model_wrap, sigmas, extra_args, callback, noise, latent_image=None, denoise_mask=None, disable_pbar=False):
@@ -245,7 +246,10 @@ class FlowHiresTests(unittest.TestCase):
             z_v, _ = comfy.utils.unpack_latents(latent_image.detach().cpu(), shapes)
             m_v, _ = comfy.utils.unpack_latents(denoise_mask.detach().cpu(), shapes)
             seen_targets.append((z_v.clone(), m_v.clone()))
-            return orig_sample(self_sampler, model_wrap, sigmas, extra_args, callback, noise, latent_image, denoise_mask, disable_pbar)
+            out = orig_sample(self_sampler, model_wrap, sigmas, extra_args, callback, noise, latent_image, denoise_mask, disable_pbar)
+            o_v, _ = comfy.utils.unpack_latents(out.detach().cpu(), shapes)
+            seen_outputs.append(o_v.clone())
+            return out
 
         guider2 = Guider_Basic(patcher)
         guider2.set_conds(positive)
@@ -259,12 +263,19 @@ class FlowHiresTests(unittest.TestCase):
         self.assertEqual(len(seen_targets), 2)
         c0_v, c0_m = seen_targets[0]
         c1_v, c1_m = seen_targets[1]
+        c0_out_v = seen_outputs[0]
         # Cycle 0 seeded entirely from Cycle 0's upscaled split x0 (1.5)
         torch.testing.assert_close(c0_v, torch.full_like(c0_v, 1.5), rtol=1e-4, atol=1e-4)
         self.assertTrue((c0_m == 1.0).all())
-        # Cycle 1: locked prefix [:2] has m==0 and matches Cycle 0's final 2K output; body [7:] has m==1 and value 3.25!
+        # Cycle 1: locked prefix [:2] has m==0 and matches Cycle 0's final 2K output bit-exact;
+        # editable ramp [2:7] crossfades (1 - m) * prev_2k + m * 3.25; body [7:] has m==1 and value 3.25!
         self.assertTrue((c1_m[:, :, :2] == 0.0).all())
         self.assertTrue((c1_m[:, :, 7:] == 1.0).all())
+        prev_2k_tail = c0_out_v[:, :, -7:]
+        torch.testing.assert_close(c1_v[:, :, :2], prev_2k_tail[:, :, :2], rtol=1e-5, atol=1e-5)
+        ramp_m = c1_m[:, :, 2:7]
+        expected_ramp = prev_2k_tail[:, :, 2:7] * (1.0 - ramp_m) + 3.25 * ramp_m
+        torch.testing.assert_close(c1_v[:, :, 2:7], expected_ramp, rtol=1e-4, atol=1e-4)
         torch.testing.assert_close(c1_v[:, :, 7:], torch.full_like(c1_v[:, :, 7:], 3.25), rtol=1e-4, atol=1e-4)
         p2_v, _ = c.av_streams(p2_out)
         # Verify locked prefix of Cycle 1 is strictly preserved in final stitched 2K latent
@@ -309,6 +320,54 @@ class FlowHiresTests(unittest.TestCase):
         self.assertEqual(trimmed_frames.shape[0], p2_state["frames"] - 22)
         self.assertEqual(trimmed_count, p2_state["frames"] - 22)
         self.assertEqual(p2_v.shape[-2:], (8, 12))
+
+    def test_loop_closing_cycle_crossfades_both_prefix_and_opening_suffix_ramps(self):
+        imgs = [torch.full((1, 64, 96, 3), 0.2), torch.full((1, 64, 96, 3), 0.7)]
+        positive, latent, cycles = self.flf_chain(imgs, width=96, height=64, length=56, loop_all=True)
+        patcher = self.av_patcher()
+        guider1 = Guider_Basic(patcher)
+        guider1.set_conds(positive)
+        _, p1_state, _ = self.pass1_node.sample(
+            Noise_RandomNoise(51), guider1, torch.tensor([1.0, 0.75, 0.0]), latent,
+            cycles=cycles, context_frames=22, locked_frames=5, solver="euler", capture_split_step=1,
+        )
+        p1_state["split_hires"]["cycles"][1]["video"].fill_(4.0)
+
+        seen_targets = []
+        seen_outputs = []
+        orig_sample = fc._FlowContinuationSamplerImpl.sample
+
+        def spy_sample(self_sampler, model_wrap, sigmas, extra_args, callback, noise, latent_image=None, denoise_mask=None, disable_pbar=False):
+            shapes = model_wrap.inner_model.latent_shapes
+            z_v, _ = comfy.utils.unpack_latents(latent_image.detach().cpu(), shapes)
+            m_v, _ = comfy.utils.unpack_latents(denoise_mask.detach().cpu(), shapes)
+            seen_targets.append((z_v.clone(), m_v.clone()))
+            out = orig_sample(self_sampler, model_wrap, sigmas, extra_args, callback, noise, latent_image, denoise_mask, disable_pbar)
+            o_v, _ = comfy.utils.unpack_latents(out.detach().cpu(), shapes)
+            seen_outputs.append(o_v.clone())
+            return out
+
+        guider2 = Guider_Basic(patcher)
+        guider2.set_conds(positive)
+        with patch("h3_guider_test.sampling.flow_hires.comfy.model_management.load_models_gpu"), \
+             patch.object(fc._FlowContinuationSamplerImpl, "sample", spy_sample):
+            self.hires_node.sample(
+                Noise_RandomNoise(52), guider2, torch.tensor([0.75, 0.0]), p1_state,
+                self.upscaler, self.vae, upscale_area_factor=4.0, solver="euler",
+            )
+
+        c0_out_v = seen_outputs[0]
+        closing_v, closing_m = seen_targets[1]
+        # Closing prefix: locked [:2] exact prev tail, editable [2:7] blended toward 4.0
+        prev_tail = c0_out_v[:, :, -7:]
+        torch.testing.assert_close(closing_v[:, :, :2], prev_tail[:, :, :2], rtol=1e-5, atol=1e-5)
+        pre_m = closing_m[:, :, 2:7]
+        torch.testing.assert_close(closing_v[:, :, 2:7], prev_tail[:, :, 2:7] * (1.0 - pre_m) + 4.0 * pre_m, rtol=1e-4, atol=1e-4)
+        # Closing opening suffix: editable [-7:-2] blended from 4.0 into opening 2K, locked [-2:] bit-exact opening 2K
+        open_head = c0_out_v[:, :, :7]
+        suf_m = closing_m[:, :, -7:-2]
+        torch.testing.assert_close(closing_v[:, :, -7:-2], open_head[:, :, :5] * (1.0 - suf_m) + 4.0 * suf_m, rtol=1e-4, atol=1e-4)
+        torch.testing.assert_close(closing_v[:, :, -2:], open_head[:, :, 5:], rtol=1e-5, atol=1e-5)
 
     def test_reencode_false_and_audio_match_video_and_explicit_size(self):
         imgs = [torch.full((1, 64, 96, 3), 0.3), torch.full((1, 64, 96, 3), 0.7)]

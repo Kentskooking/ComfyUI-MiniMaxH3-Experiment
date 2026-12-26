@@ -31,6 +31,7 @@ from .flow_continuation import (
     stitch_flow_bridge,
     stitch_flow_future,
 )
+from .flow_hires import _seed_hires_stream
 from .rf_inversion import _resize_frames
 from .video_flow_sampler import (
     _extract_video_flow,
@@ -588,21 +589,12 @@ class H3VideoFlowHiresPass:
                 target["noise_mask"] = comfy.nested_tensor.NestedTensor((video_mask, audio_mask))
             else:
                 video_mask, audio_mask = target["noise_mask"].tensors
+                _seed_hires_stream(target_video, up_v, video_mask)
                 if zero_gap and plan is not None:
                     left_only_v = plan["video_steps"] - 2
                     target_video[:, :, left_only_v : plan["video_steps"]] = up_v[
                         :, :, left_only_v : plan["video_steps"]
                     ].to(target_video)
-                else:
-                    body_start_v = plan["video_steps"] if plan is not None else 0
-                    vt_right = (
-                        suffix_plan["opening_locked_v"] + suffix_plan["opening_editable_v"]
-                        if suffix_plan is not None
-                        else 0
-                    )
-                    body_end_v = target_video.shape[2] - vt_right
-                    if body_end_v > body_start_v:
-                        target_video[:, :, body_start_v:body_end_v] = up_v[:, :, body_start_v:body_end_v].to(target_video)
 
                 if audio_mode == "lock_pass1":
                     lock_left_a = plan["locked_a"] if plan is not None else 0
@@ -614,17 +606,7 @@ class H3VideoFlowHiresPass:
                         )
                     audio_mask.zero_()
                 elif not zero_gap:
-                    body_start_a = plan["audio_steps"] if plan is not None else 0
-                    at_right = (
-                        suffix_plan["opening_locked_a"] + suffix_plan["opening_editable_a"]
-                        if suffix_plan is not None
-                        else 0
-                    )
-                    body_end_a = target_audio.shape[-1] - at_right
-                    if body_end_a > body_start_a:
-                        target_audio[..., body_start_a:body_end_a] = tr_info["audio"][..., body_start_a:body_end_a].to(
-                            target_audio
-                        )
+                    _seed_hires_stream(target_audio, tr_info["audio"], audio_mask)
 
             if keyframes:
                 cond_meta["minimax_keyframes"] = keyframes

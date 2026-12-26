@@ -241,9 +241,15 @@ class VideoFlowHiresTests(unittest.TestCase):
         self.assertTrue((m_v[:, :, 7:15] == 1.0).all())
         self.assertTrue((m_v[:, :, -2:] == 0.0).all())
         torch.testing.assert_close(z_v[:, :, 7:15], torch.full_like(z_v[:, :, 7:15], 2.75), rtol=1e-4, atol=1e-4)
-        # Left & right ends hold 2K clips (not 2.75!)
+        # Left & right locked ends hold exact 2K clips (not 2.75), while editable ramps crossfade monotonically toward 2.75!
         self.assertLess(float(z_v[:, :, :2].mean()), 1.0)
         self.assertLess(float(z_v[:, :, -2:].mean()), 1.5)
+        left_ramp_means = [float(z_v[:, :, i].mean()) for i in range(2, 7)]
+        right_ramp_means = [float(z_v[:, :, i].mean()) for i in range(15, 20)]
+        self.assertEqual(left_ramp_means, sorted(left_ramp_means))
+        self.assertEqual(right_ramp_means, sorted(right_ramp_means, reverse=True))
+        self.assertGreater(left_ramp_means[-1], 2.0)
+        self.assertGreater(right_ramp_means[0], 2.0)
 
     def test_zero_gap_seam_and_extend_open_final_and_match_video_audio(self):
         c1 = vf_tests._make_video(56, 0.20, h=256, w=384)
