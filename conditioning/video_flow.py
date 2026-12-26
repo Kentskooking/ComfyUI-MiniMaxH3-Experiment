@@ -320,6 +320,16 @@ class H3VideoFlowSchedule(io.ComfyNode):
             frame_total = int(raw.shape[0])
             if frame_total >= 5:
                 snapped = floor_h3_frames(frame_total)
+                src_u8 = (
+                    raw[:snapped, ..., :3]
+                    .detach()
+                    .to("cpu", dtype=torch.float32)
+                    .clamp(0.0, 1.0)
+                    .mul(255.0)
+                    .round()
+                    .to(torch.uint8)
+                    .contiguous()
+                )
                 fitted = _resize_frames(raw[:snapped], width, height, "center_crop")
                 video_latent = vae.encode(fitted)
                 if video_latent.ndim != 5 or video_latent.shape[1] != 24:
@@ -344,13 +354,28 @@ class H3VideoFlowSchedule(io.ComfyNode):
                         audio_latent.to(device=device),
                     ))
                 }
-                clips.append({"kind": "video", "latent": packed, "frames": snapped})
+                clips.append({
+                    "kind": "video",
+                    "latent": packed,
+                    "frames": snapped,
+                    "source_frames_u8": src_u8,
+                })
                 outgoing_frames.append(fitted[snapped - 1 : snapped])
                 incoming_frames.append(fitted[:1])
             else:
+                src_u8 = (
+                    raw[:1, ..., :3]
+                    .detach()
+                    .to("cpu", dtype=torch.float32)
+                    .clamp(0.0, 1.0)
+                    .mul(255.0)
+                    .round()
+                    .to(torch.uint8)
+                    .contiguous()
+                )
                 fitted = _resize_frames(raw[:1], width, height, "center_crop")
                 anchor = vae.encode(fitted).to(device=device)
-                clips.append({"kind": "image", "anchor": anchor})
+                clips.append({"kind": "image", "anchor": anchor, "source_frames_u8": src_u8})
                 outgoing_frames.append(fitted)
                 incoming_frames.append(fitted)
 

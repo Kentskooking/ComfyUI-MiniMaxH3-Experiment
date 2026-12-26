@@ -16,6 +16,7 @@ from .sampling.flow_continuation import (
 )
 from .sampling.flow_hires import H3FlowContinuationHiresPass
 from .sampling.video_flow_sampler import H3VideoFlowSampler
+from .sampling.video_flow_hires import H3VideoFlowHiresPass
 from .sampling.custom_sigmas import H3CustomSigmas
 from .sampling.audio_cfg import H3AudioCFG
 from .sampling.audio_lora import H3AudioEnvelopeLoRA
@@ -98,6 +99,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsFlowBridgeConditioning": H3FlowBridgeConditioning,
     "H3ExperimentsFlowBridgeSampler": H3FlowBridgeSampler,
     "H3ExperimentsVideoFlowSampler": H3VideoFlowSampler,
+    "H3ExperimentsVideoFlowHiresPass": H3VideoFlowHiresPass,
     "H3ExperimentsLoadContinuationState": H3LoadContinuationState,
     "H3ExperimentsContinuationPromptSchedule": H3ContinuationPromptSchedule,
     "H3ExperimentsContinuationI2VSchedule": H3ContinuationI2VSchedule,
@@ -163,6 +165,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsFlowBridgeConditioning": "H3 Flow Bridge Conditioning (Beta)",
     "H3ExperimentsFlowBridgeSampler": "H3 Flow Bridge Sampler (Beta)",
     "H3ExperimentsVideoFlowSampler": "H3 Video Flow Sampler (Beta)",
+    "H3ExperimentsVideoFlowHiresPass": "H3 Video Flow Hires Pass (Beta)",
     "H3ExperimentsLoadContinuationState": "H3 Load Continuation State (Beta)",
     "H3ExperimentsContinuationPromptSchedule": "H3 Continuation Prompt Schedule (Beta)",
     "H3ExperimentsContinuationI2VSchedule": "H3 Continuation I2V Schedule (Beta)",

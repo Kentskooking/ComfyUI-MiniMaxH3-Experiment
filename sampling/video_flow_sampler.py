@@ -134,6 +134,12 @@ class H3VideoFlowSampler:
                 "audio_ramp_mode": (["match_video", "locked_context", "free_after_locked"], {"default": "match_video"}),
                 "solver": (["euler", "heun", "er_sde"], {"default": "euler"}),
             },
+            "optional": {
+                "capture_split_step": ("INT", {
+                    "default": 0, "min": 0, "max": 1000,
+                    "tooltip": "0 disables split capture. Set > 0 (e.g. 5 on an 8-step Turbo schedule or 11 on a 20-step schedule) to capture each transition's clean x0 estimate right after that step inside continuation_state for H3 Video Flow Hires Pass.",
+                }),
+            },
         }
 
     RETURN_TYPES = ("LATENT", "H3_CONTINUATION_STATE", "STRING")
@@ -160,6 +166,7 @@ class H3VideoFlowSampler:
         ramp_end_denoise=0.90,
         audio_ramp_mode="match_video",
         solver="euler",
+        capture_split_step=0,
     ):
         kind = _guider_kind(guider)
         if kind != "cfg":
@@ -185,6 +192,9 @@ class H3VideoFlowSampler:
         tmpl_video, tmpl_audio = av_streams(latent_image)
         flow_sampler = _FlowContinuationSamplerImpl(solver=solver)
         steps = int(sigmas.numel()) - 1
+        capture_step = min(int(capture_split_step), steps) if (int(capture_split_step) > 0 and steps > 0) else 0
+        capture_idx = capture_step - 1
+        split_transitions = [] if capture_step > 0 else None
         progress = comfy.utils.ProgressBar(total_cycles * steps)
         device = comfy.model_management.intermediate_device()
 
@@ -211,6 +221,10 @@ class H3VideoFlowSampler:
 
         loop_trim_frames = 0
         report = []
+        if capture_step > 0:
+            report.append(
+                f"Split capture: step {capture_step}/{steps} (sigma={float(sigmas[capture_step].item()):.4f})."
+            )
 
         for index in range(total_cycles):
             tr = transitions[index]
@@ -238,6 +252,7 @@ class H3VideoFlowSampler:
             start_frame = 0
             ctx_a = 0
             ctx_b = 0
+            zero_gap = False
 
             if is_extend_open:
                 # Cycle 0 open-ended lead-in blending into Clip 1's opening context (or landing on still Image 1).
@@ -514,8 +529,14 @@ class H3VideoFlowSampler:
             current_noise = copy.copy(noise)
             current_noise.seed = (int(noise.seed) + index) % (2**64)
             preview_cb = latent_preview.prepare_callback(current_guider.model_patcher, steps)
+            captured_split = {}
 
             def callback(step, x0, x, total_steps):
+                if capture_step > 0 and step == capture_idx and split_transitions is not None:
+                    x0_clean = current_guider.model_patcher.model.process_latent_out(x0.cpu())
+                    v_cap, a_cap = x0_clean.unbind()
+                    captured_split["video"] = v_cap.detach().to(dtype=torch.float32).contiguous()
+                    captured_split["audio"] = a_cap.detach().to(dtype=torch.float32).contiguous()
                 if preview_cb is not None:
                     preview_cb(step, x0, x, total_steps)
                 progress.update_absolute(index * steps + step + 1)
@@ -533,6 +554,20 @@ class H3VideoFlowSampler:
             )
             elapsed = perf_counter() - started
             sampled = {"samples": samples.to(device=device)}
+            if capture_step > 0 and split_transitions is not None and "video" in captured_split:
+                split_transitions.append({
+                    "video": captured_split["video"],
+                    "audio": captured_split["audio"],
+                    "sampled_audio": av_streams(sampled)[1].detach().to(device="cpu", dtype=torch.float32).contiguous(),
+                    "window_frames": int(window),
+                    "start_frame": int(start_frame),
+                    "ctx_a": int(ctx_a),
+                    "ctx_b": int(ctx_b),
+                    "zero_gap": bool(zero_gap),
+                    "tr_kind": tr_kind,
+                    "from": from_index,
+                    "to": next_index,
+                })
 
             err_note = ""
             if is_extend_open or chain is None:
@@ -586,10 +621,23 @@ class H3VideoFlowSampler:
             "completed_cycles": total_cycles,
             "window_frames": default_window,
             "context_frames": int(context_frames),
+            "locked_frames": int(locked_frames),
+            "ramp_curve": ramp_curve,
+            "ramp_start_denoise": float(ramp_start_denoise),
+            "ramp_end_denoise": float(ramp_end_denoise),
+            "audio_ramp_mode": audio_ramp_mode,
+            "solver": solver,
             "flow_continuation": True,
             "video_flow": True,
             "loop_closed": bool(loop_all and total_cycles == len(entries)),
         }
         if state["loop_closed"]:
             state["loop_trim_frames"] = loop_trim_frames
+        if capture_step > 0 and split_transitions is not None and len(split_transitions) == total_cycles:
+            state["split_hires"] = {
+                "capture_step": int(capture_step),
+                "split_sigma": float(sigmas[capture_step].item()),
+                "low_sigmas": [float(v) for v in sigmas[capture_step:].detach().cpu().tolist()],
+                "transitions": list(split_transitions),
+            }
         return (chain, state, "\n".join(report))
