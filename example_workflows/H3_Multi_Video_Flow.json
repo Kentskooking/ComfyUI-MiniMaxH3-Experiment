@@ -790,11 +790,11 @@
       "id": 7,
       "type": "MiniMaxH3MemoryEfficientSageAttentionPatch",
       "pos": [
-        2460,
-        859
+        3000,
+        1025
       ],
       "size": [
-        420,
+        400,
         54
       ],
       "flags": {},
@@ -819,14 +819,14 @@
           ]
         }
       ],
-      "title": "Pass 1 Sage Attention (Optional)"
+      "title": "Pass 1 Sage Attention"
     },
     {
       "id": 8,
       "type": "H3ExperimentsCustomSigmas",
       "pos": [
         2460,
-        958
+        860
       ],
       "size": [
         420,
@@ -876,7 +876,7 @@
       "type": "MiniMaxH3SigmaShift",
       "pos": [
         2460,
-        1125
+        1028
       ],
       "size": [
         420,
@@ -1411,7 +1411,7 @@
       "type": "ModelPreviewOverrideKJ",
       "pos": [
         3000,
-        810
+        1250
       ],
       "size": [
         400,
@@ -1454,14 +1454,14 @@
         "taeh3.safetensors",
         ""
       ],
-      "title": "Pass 1 Fast Preview (Optional \u2014 Un-bypass)"
+      "title": "Pass 1 Fast Preview"
     },
     {
       "id": 34,
       "type": "H3ExperimentsStyleAnchor",
       "pos": [
         2460,
-        1252
+        1156
       ],
       "size": [
         420,
@@ -1900,7 +1900,7 @@
       "type": "MiniMaxH3MemoryEfficientSageAttentionPatch",
       "pos": [
         3920,
-        666
+        1025
       ],
       "size": [
         450,
@@ -1927,7 +1927,7 @@
           ]
         }
       ],
-      "title": "Pass 2 Sage Attention (Optional)",
+      "title": "Pass 2 Sage Attention",
       "properties": {
         "Node name for S&R": "MiniMaxH3MemoryEfficientSageAttentionPatch"
       }
@@ -1937,7 +1937,7 @@
       "type": "ModelPreviewOverrideKJ",
       "pos": [
         3920,
-        770
+        1250
       ],
       "size": [
         450,
@@ -1971,7 +1971,7 @@
           ]
         }
       ],
-      "title": "Pass 2 Fast Preview (Optional \u2014 Un-bypass)",
+      "title": "Pass 2 Fast Preview",
       "properties": {
         "Node name for S&R": "ModelPreviewOverrideKJ"
       },
@@ -1990,10 +1990,10 @@
       "type": "BasicGuider",
       "pos": [
         3920,
-        1298
+        666
       ],
       "size": [
-        380,
+        450,
         62
       ],
       "flags": {},
@@ -2814,7 +2814,7 @@
         2430,
         0,
         480,
-        1620
+        1525
       ],
       "color": "#b58b2a",
       "font_size": 24,
@@ -2827,7 +2827,7 @@
         2970,
         0,
         460,
-        1340
+        800
       ],
       "color": "#2a8b57",
       "font_size": 24,
@@ -2840,7 +2840,7 @@
         3490,
         0,
         1410,
-        1400
+        870
       ],
       "color": "#3f789e",
       "font_size": 24,
@@ -2856,6 +2856,58 @@
         815
       ],
       "color": "#557",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 8,
+      "title": "Pass 1 Sage Attention (Optional)",
+      "bounding": [
+        2970,
+        940,
+        460,
+        175
+      ],
+      "color": "#b06634",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 9,
+      "title": "Pass 1 Fast Preview (Optional)",
+      "bounding": [
+        2970,
+        1165,
+        460,
+        610
+      ],
+      "color": "#b06634",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 10,
+      "title": "Pass 2 Sage Attention (Optional)",
+      "bounding": [
+        3890,
+        940,
+        510,
+        175
+      ],
+      "color": "#b06634",
+      "font_size": 24,
+      "flags": {}
+    },
+    {
+      "id": 11,
+      "title": "Pass 2 Fast Preview (Optional)",
+      "bounding": [
+        3890,
+        1165,
+        510,
+        600
+      ],
+      "color": "#b06634",
       "font_size": 24,
       "flags": {}
     }
