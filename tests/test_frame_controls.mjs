@@ -275,14 +275,18 @@ test("flow bridge sampler snaps window_frames, context_frames, and locked_frames
     await globalThis.h3Extensions[0].beforeRegisterNodeDef(FlowBridge, {name: "H3ExperimentsFlowBridgeSampler"});
     FlowBridge.prototype.onNodeCreated.call(node);
     const [win, context, locked] = node.widgets;
-    // window_frames minimum for context=22 is 2*22+12 = 56
+    // window_frames minimum positive value for context=22 is 2*22+12 = 56, with 0 enabled for zero-gap seam mode
     win.decrementValue({});
     assert.equal(win.value, 56);
     win.decrementValue({});
+    assert.equal(win.value, 0);
+    win.decrementValue({});
+    assert.equal(win.value, 0);
+    win.incrementValue({});
     assert.equal(win.value, 56);
     win.incrementValue({});
     assert.equal(win.value, 73);
-    // Raising context to 39 raises window minimum to 2*39+12 = 90
+    // Raising context to 39 raises positive window minimum to 2*39+12 = 90
     context.incrementValue({});
     assert.equal(context.value, 39);
     assert.equal(win.value, 90);
