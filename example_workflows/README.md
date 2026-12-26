@@ -141,6 +141,31 @@ drives motion directly across a seamless loop.
 - Needs only this pack (`ComfyUI-KJNodes` live preview and SageAttention are
   bypassed by default).
 
+## Multi-video continuous flow + 2K hires add-on
+
+`H3_Multi_Video_Flow.json` bridges 2–3 video clips (or stills) into a continuous
+sequence or seamless loop with an optional switchable **2K Latent Hires Add-On**
+(`H3ExperimentsVideoFlowSchedule`, `H3ExperimentsVideoFlowSampler`,
+`H3ExperimentsVideoFlowHiresPass`, and `H3ExperimentsLoopOutputTrim`):
+
+- **Horizontal clip row:** `Clip 1–3` (`VHS_LoadVideoPath`, requires
+  `ComfyUI-VideoHelperSuite`) sit side-by-side with open vertical clearance for
+  tall `9:16` previews. Optionally wire each clip's `audio` output to
+  `Audio 1–3` on the Schedule.
+- **5+3 Turbo draft → 2K flow:** Pass 1 drafts at `0.5 MP` (`544 x 960`) with
+  `T2V - Safest (shift 8, denoise 0.85)` (`8` steps), `73`-frame bridges
+  (`22` context frames per side → `29` free frames), and
+  `capture_split_step = 5`. Leave `ENABLE 2K UPSCALE = false` while iterating;
+  lazy switches skip Pass 2 completely.
+- **0s cache-hit 2K upscale:** Once you like a draft, flip
+  `ENABLE 2K UPSCALE = true` and Run. Pass 1 hits RAM cache in `0s`, Pass 2
+  re-encodes the original full-resolution clips at `4×` area (`1088 x 1920`,
+  zero Qwen reload), 3D-Conv upscales each captured step-5 bridge latent, and
+  finishes the final `3` Turbo steps with Pass 1 audio locked.
+- **Optional extras (bypassed by default):** Gemini Auto-Prompt (`Group 2`),
+  `Sage Attention`, and both **Fast Preview** nodes (`ModelPreviewOverrideKJ` +
+  `taeh3.safetensors`) on Pass 1 and Pass 2.
+
 ## Multi-image continuous flow loop
 
 Two companion 8-image seamless loop workflows built around
@@ -196,6 +221,7 @@ LoRAs matched; the examples do not download missing models.
 | H3 Qwen3-VL encoder | `models/text_encoders` | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors` |
 | Video VAE | `models/vae` | `minimax_h3_video_vae_int8_convrot.safetensors` |
 | Audio VAE | `models/vae` | `minimax_h3_audio_vae_fp32.safetensors` |
+| 3D-Conv latent upscaler | `models/latent_upscale_models` | `minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors` |
 | Optional tiny VAE | `models/vae_approx` | `taeh3.safetensors` |
 
 Generation uses Euler/simple, eight steps, sigma shifts 12/3 and CFG 1.
