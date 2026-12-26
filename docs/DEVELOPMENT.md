@@ -9,7 +9,7 @@ entry point. Node schemas and their nearby implementation stay together.
 | [`__init__.py`](../__init__.py) | Stable node IDs, display names, and `WEB_DIRECTORY`. |
 | [`masks/`](../masks/) | Spatial mask profiles and preview images. Preserves the incoming frame count. |
 | [`conditioning/`](../conditioning/) | Embedding averages, Omni reference blending, and temporal reference curves. |
-| [`latents/`](../latents/) | Native AV/video latent compositing and frame-mask conversion to latent groups. |
+| [`latents/`](../latents/) | Native AV/video latent compositing, frame-mask conversion, paired bridge clips, and deferred hires-fix sidecars (`hires_sidecar.py`). |
 | [`sampling/`](../sampling/) | Guiders, attention routing/cache, and continuation/checkpoint handling. |
 | [`timeline/`](../timeline/) | Video length controls, virtual head start, and generated video/audio position offsets. |
 | [`web/`](../web/) | Curve previews, synchronized offsets, and frame-boundary controls. |

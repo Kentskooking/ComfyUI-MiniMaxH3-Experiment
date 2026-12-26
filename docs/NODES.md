@@ -1207,6 +1207,33 @@ is `N + N*(N-1)/2` model evaluations per sampler evaluation; pairwise conditioni
 preprocessing still occurs for all pairs. Five non-overlapping regions require
 five evaluations; soft boundaries add the pairs that overlap anywhere in the clip.
 
+## H3 Save Hires Sidecar & H3 Load Hires Sidecar (Beta)
+
+Two V3 nodes under **MiniMax H3 Experiments / latent** (`H3ExperimentsSaveHiresSidecar`
+and `H3ExperimentsLoadHiresSidecar`) enable fast draft-then-upscale workflows without
+re-running Pass 1 or reloading Qwen3-VL 32B during deferred Pass 2 refinement:
+
+- **H3 Save Hires Sidecar (Beta)**: saves a native H3 AV `LATENT` (such as
+  `SamplerCustomAdvanced` slot 1 `denoised_output` at a mid-trajectory `SplitSigmas`
+  handoff like `σ = 0.814`, or a finished `H3 Flow Continuation Sampler` latent) to a
+  numbered `.h3hires.safetensors` file under `ComfyUI/output` (default `h3_hires/draft`).
+  - Optional **`positive`**: stores the resolution-independent Qwen `cross_attn` tensor
+    and `minimax_token_tags` while stripping low-res `minimax_keyframes` VAE tensors so
+    Pass 2 can re-anchor full-resolution source images via `MiniMaxH3AddGuide` without
+    reloading Qwen3-VL.
+  - Optional **`pass2_sigmas`**: stores the exact Pass 2 sigma schedule and derives
+    `split_sigma` automatically from its first element.
+  - Optional **`audio_latent`**: swaps a finished draft's audio stream onto a
+    mid-trajectory video `denoised_output` so Pass 2 can lock clean Step-20 audio.
+  - Passes through `latent` (and runs as an output node so it can also hang off a side
+    branch while a cheap low-res preview finishes).
+- **H3 Load Hires Sidecar (Beta)**: loads a saved `.h3hires.safetensors` sidecar (or
+  explicitly selected H3 Motion Context / Bridge / Continuation `.safetensors` files
+  inside `ComfyUI/output` or `ComfyUI/input`) as a native `NestedTensor` AV `LATENT`
+  ready for `MiniMaxH3LatentUpscaleWithModel` and `MiniMaxH3AddGuide`, along with the
+  restored `positive` conditioning, `pass2_sigmas`, `split_sigma`, draft `width`,
+  `height`, `frames`, and `info`.
+
 ## H3 Mask Profile
 
 Connect a static or animated `MASK` to **H3 Mask Profile**, then its `mask_A` and
