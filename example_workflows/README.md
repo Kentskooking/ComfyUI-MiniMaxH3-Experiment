@@ -118,16 +118,18 @@ instructions, and a resolution/frame-count reference.
 ## Audio-reactive multi-image flow loop
 
 `H3_Multi_Image_Flow_Audio_Reactive.json` extends the Multi-Image Flow loop with
-**`H3 Audio-Envelope LoRA (Beta)`**, **`H3 Audio-CFG Guidance (Beta)`**, and
-`Load Song` (`LoadAudio` + internal `H3 Continuation Audio Selector`) so music
-drives motion directly across a seamless loop.
+**`H3 Audio-Envelope LoRA (Beta)`**, **`H3 Audio-CFG Guidance (Beta)`**,
+`Load Song` (`LoadAudio` + internal `H3 Continuation Audio Selector`), optional
+**Gemini Auto-Prompts (API Key)**, and an optional muted-by-default **2K Hires
+Upscale** pass so music drives motion directly across a seamless loop.
 
 - Requires the [Anim2D Motion V1 768 LoRA](https://huggingface.co/kentskooking/MiniMax-H3-Motion-LoRAs)
   (`H3_Anim2D_Motion_V1_768.safetensors`, trigger `Anim2D, `), modulated per
   latent frame from `1.0 → 2.5` (`feature = hybrid`, `gamma = 1.75`, `decay = 4`,
   active `1.0 → 0.75` sigma) while the Sampler subgraph's static motion LoRA
   strength stays `0.0`.
-- Starts with 4 connected keyframes (`length = 124`, `context_frames = 22`,
+- Starts at `0.25 MP` (`4× = 1.0 MP`; bump to `0.5 MP` for `2.0 MP` / 2K) with
+  4 connected keyframes (`length = 124`, `context_frames = 22`,
   `loop_all = true` → `408`-frame / `17s` seamless loop) plus 4 optional bypassed
   image loaders (`Images 5 through 8`) ready to un-bypass and connect if you
   raise `number of images` up to `8`.
@@ -138,7 +140,18 @@ drives motion directly across a seamless loop.
 - `H3 Audio-CFG Guidance (Beta)` defaults to `audio_cfg = 2.5`,
   `uncond_mode = time_reversed`, `1.0 → 0.75` sigma, `cfg_rescale = 0.7` (leave
   its `audio` input unconnected; safe to bypass).
-- Needs only this pack (`ComfyUI-KJNodes` live preview and SageAttention are
+- **Optional Gemini Auto-Prompts (API Key):** bypassed by default below
+  `Audio-Reactive (Beta)` (`H3ExperimentsGeminiFLFBatchAPI` + `Prompt Selector` +
+  `H3 Gemini User Guidance`, login-free with your `GEMINI_API_KEY`, runs in
+  parallel).
+- **Optional 2K Hires Upscale (Pass 2):** `2K Hires Upscale & Output (Beta)`
+  starts **muted** on the right so drafting runs Pass 1 only. Un-mute the group
+  (`Ctrl+M`) on a draft winner — **H3 Auto-Rewind** automatically rewinds Pass 1's
+  draft seed for a `0s` cache hit, locks Pass 1's exact song audio
+  (`audio_mode = lock_pass1`), runs 3–4 clean Turbo finishing steps (`5+3` /
+  `11+4`), and saves separately to `Save 2K Hires Video` with dedicated optional
+  `Pass 2 Fast Preview` and `Pass 2 Sage Attention` groups below.
+- Needs only this pack (`ComfyUI-KJNodes` live previews and SageAttention are
   bypassed by default).
 
 ## Multi-video continuous flow + 2K hires add-on
@@ -168,20 +181,30 @@ sequence or seamless loop with an optional switchable **2K Latent Hires Add-On**
 
 ## Multi-image continuous flow loop
 
-Two companion 8-image seamless loop workflows built around
+Two identical-layout 8-image seamless loop workflows built around
 `H3ExperimentsFLFContinuationSchedule`, `H3ExperimentsFlowContinuationSampler`,
-`H3ExperimentsLoopOutputTrim`, and a compact `H3 Flow Continuation Sampler`
-subgraph (`H3ExperimentsBypassLoRA` + `H3ExperimentsSelectiveLoRA` +
-`H3ExperimentsCustomSigmas`):
+`H3ExperimentsLoopOutputTrim`, `H3 Flow Continuation Sampler`, and a mirrored
+optional **2K Hires Upscale** companion subgraph (`H3 Flow Hires Upscaler (2K)` +
+separate `Save 2K Hires Video` + external `Pass 2 Fast Preview` and
+`Pass 2 Sage Attention`):
 
-- `H3_Multi_Image_Flow.json` — clean local workflow with open manual prompt
-  boxes (no partner/API nodes, runs without a Comfy.org sign-in).
-- `H3_Multi_Image_Flow_Auto_Prompt.json` — same workflow plus the optional
-  `Gemini Auto-Prompts` group (`H3ExperimentsGeminiFLFBatch` +
-  `H3ExperimentsPromptSelector`, bypassed by default). Un-bypassing the group
-  automatically reconnects all transition prompts and generates per-pair
-  descriptions (*uses ComfyUI API credits*); bypassing it disconnects the wires
-  and reopens manual prompt boxes.
+- `H3_Multi_Image_Flow.json` — runs **without a Comfy.org sign-in**. Includes
+  the bypassed `Gemini Auto-Prompts (Optional API Key)` group
+  (`H3ExperimentsGeminiFLFBatchAPI` + `H3ExperimentsPromptSelector` +
+  `H3ExperimentsGeminiUserGuidance`), leaving manual prompt boxes open by default
+  and generating parallel per-pair prompts via your `GEMINI_API_KEY` when
+  un-bypassed.
+- `H3_Multi_Image_Flow_Auto_Prompt.json` — identical twin using the bypassed
+  Comfy Partner Node (`H3ExperimentsGeminiFLFBatch` + `H3ExperimentsPromptSelector`
+  + `H3ExperimentsGeminiUserGuidance`) for ComfyUI credit billing (*requires a
+  Comfy.org account*).
+
+Both workflows default to `0.25 MP` (`4× = 1.0 MP`; bump `ResolutionSelector` to
+`0.5 MP` for full `2.0 MP` / 2K) with `2K Hires Upscale & Output (Beta)` **muted**
+by default so drafts run Pass 1 only with zero extra overhead or upscaler
+requirement. Un-muting the group (`Ctrl+M`) on a draft winner triggers **H3
+Auto-Rewind** for a `0s` Pass 1 cache hit and runs the 3–4 Turbo finishing steps
+(`5+3` / `11+4` auto-synced to `bypass_turbo`) into `Save 2K Hires Video`.
 
 Key settings exposed on `H3 Flow Continuation Sampler`:
 
