@@ -1,2 +1,12 @@
-# Tests run from the Git checkout.
+# Repository maintenance and development files
+/.github/
+/.gitignore
+/.comfyignore
+/AGENTS.md
 /tests/
+/docs/DEVELOPMENT.md
+/docs/FUTURE_EXPERIMENTS.md
+/docs/VIDEO_FLOW_AUDIO_PLAN.md
+
+# Standalone CLI, unused by nodes and example workflows
+/sampling/selective_lora_export.py

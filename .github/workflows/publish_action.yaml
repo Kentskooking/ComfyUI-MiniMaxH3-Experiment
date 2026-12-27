@@ -2,6 +2,14 @@ name: Publish to Comfy registry
 
 on:
   workflow_dispatch:
+    inputs:
+      check_only:
+        description: Check Registry status without publishing or creating a release
+        type: boolean
+        default: false
+  # A version can be flagged after an initially successful upload.
+  schedule:
+    - cron: "23 14 * * *"
   push:
     branches:
       - main
@@ -14,6 +22,7 @@ permissions:
 jobs:
   publish-node:
     name: Publish Custom Node to registry
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.check_only)
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -42,9 +51,28 @@ jobs:
           skip_checkout: 'true'
           personal_access_token: ${{ secrets.REGISTRY_ACCESS_TOKEN }}
 
+  registry-status:
+    name: Verify Comfy Registry availability
+    needs: publish-node
+    if: >-
+      ${{ !cancelled() && (needs.publish-node.result == 'success' ||
+      github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.check_only)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the exact project version
+        env:
+          AFTER_UPLOAD: ${{ needs.publish-node.result == 'success' }}
+        run: python3 -I .github/scripts/check_registry.py
+
   github-release:
     name: Create GitHub Release
     needs: publish-node
+    if: needs.publish-node.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

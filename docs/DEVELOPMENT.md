@@ -7,6 +7,7 @@ entry point. Node schemas and their nearby implementation stay together.
 | Location | Responsibility |
 | --- | --- |
 | [`__init__.py`](../__init__.py) | Stable node IDs, display names, and `WEB_DIRECTORY`. |
+| [`file_io.py`](../file_io.py) | Output-relative paths, safe file errors and temporary staging. |
 | [`masks/`](../masks/) | Spatial mask profiles and preview images. Preserves the incoming frame count. |
 | [`conditioning/`](../conditioning/) | Embedding averages, Omni reference blending, and temporal reference curves. |
 | [`latents/`](../latents/) | Native AV/video latent compositing, frame-mask conversion, paired bridge clips, and deferred hires-fix sidecars (`hires_sidecar.py`). |
@@ -269,11 +270,30 @@ The suite defaults to CPU and uses small native models. For approved GPU tests,
 set `H3_EXPERIMENT_TEST_DEVICE` to the intended CUDA device. No model downloads
 or full-size renders are needed for import/layout changes.
 
-`tests/test_frame_controls.mjs` checks numeric snapping and arrow stepping with
-Node's built-in test runner. Browser checks also cover native widget interaction
-and FLF dynamic-input save/reload.
+From the pack directory run `node --test "tests/test_*.mjs"` with the
+workstation's pinned Node 24. The tests load the frontend modules with
+stand-ins for ComfyUI browser imports.
 
 When moving code, update relative imports and test module paths together. Keep
 root registration, node schemas, browser asset paths, and example workflows
 stable. Backend changes take effect after ComfyUI restarts; coordinate that
 restart with the user after active jobs finish.
+
+## Publishing
+
+After the tests pass, bump `project.version` in `pyproject.toml` and review
+the tracked files against `.comfyignore`. Keep all runtime modules, web assets,
+example workflows and their media in the package. Pushing a manifest change to
+`main` or running **Publish to Comfy registry** manually uploads that version.
+After upload, the GitHub Release job handles the matching `vX.Y.Z` tag and
+release independently of Registry review.
+
+**Verify Comfy Registry availability** checks the exact version, retries
+pending or missing uploads for about two minutes, and only passes on Active.
+The Actions summary also shows the latest active version and any reported
+policy category. A daily 14:23 UTC recheck catches later changes. Re-run just
+the check with **Run workflow → check_only** or run
+`python3 -I .github/scripts/check_registry.py` with Python 3.11+ on Linux.
+On Windows use the verified ComfyUI interpreter. Investigate a flagged version
+in the publisher dashboard before retrying. A status failure alone is no
+reason to upload the same version again.

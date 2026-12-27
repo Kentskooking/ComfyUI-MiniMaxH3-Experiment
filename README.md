@@ -14,4 +14,6 @@ Start with the [8-image continuous flow loop](example_workflows/H3_Multi_Image_F
 
 The Multi-Image Flow and AnimateDiff V2 workflows require only this pack (KJNodes live preview and SageAttention are optional). Older canvas/blend examples require VideoHelperSuite, KJNodes, and Essentials. Models are not included.
 
-[Example setup](example_workflows/README.md) · [Node reference](docs/NODES.md) · [Code map](docs/DEVELOPMENT.md) · [MIT license](LICENSE)
+Optional Gemini auto-prompts send the transition's two endpoint images, prompt and guidance to Gemini, either through Comfy or directly through Google AI Studio. Leave these nodes bypassed to keep prompts manual.
+
+[Example setup](example_workflows/README.md) · [Node reference](docs/NODES.md) · [Code map](https://github.com/Kentskooking/ComfyUI-MiniMaxH3-Experiment/blob/main/docs/DEVELOPMENT.md) · [MIT license](LICENSE)
