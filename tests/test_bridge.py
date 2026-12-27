@@ -201,10 +201,14 @@ class BridgeTests(unittest.TestCase):
                 patch.object(media.H3SaveBridgeClip, "hidden", SimpleNamespace(prompt=None, extra_pnginfo=None)):
             saved = media.H3SaveBridgeClip.execute(video, latent, None, None, "h3_bridge/source/fixture")
             paths = saved.ui["h3_clip"][0]
-            path, sidecar = Path(paths["video"]), Path(paths["sidecar"])
+            self.assertTrue(all(name.startswith("h3_bridge/source/fixture_") for name in paths.values()))
+            output_root = Path(directory) / "output"
+            path, sidecar = output_root / paths["video"], output_root / paths["sidecar"]
             self.assertEqual(path.with_suffix(media.CLIP_SUFFIX), sidecar)
             choice = path.relative_to(Path(directory) / "output").as_posix() + " [output]"
             self.assertTrue(media.H3LoadBridgeClip.validate_inputs(choice, "", ""))
+            fingerprints = media.H3LoadBridgeClip.fingerprint_inputs(choice, "", "")
+            self.assertTrue(all(isinstance(value, int) for file in fingerprints for value in file))
             loaded, status = media.H3LoadBridgeClip.execute(choice, "", "").result
             saved_clip = saved.result[0]
             self.assertEqual(saved_clip["geometry"], loaded["geometry"])
@@ -220,9 +224,14 @@ class BridgeTests(unittest.TestCase):
             input_root.mkdir()
             uploaded = input_root / "renamed upload.mp4"
             uploaded.write_bytes(path.read_bytes())
+            with patch.object(media, "video_digest", side_effect=PermissionError(13, "Access denied", str(uploaded))):
+                denied = media.H3LoadBridgeClip.validate_inputs(uploaded.name, "", "")
+            self.assertIn("permissions", denied)
+            self.assertNotIn(directory, denied)
             self.assertTrue(media.H3LoadBridgeClip.validate_inputs(uploaded.name, "", ""))
             fingerprint = media.H3LoadBridgeClip.fingerprint_inputs(uploaded.name, "", "")
-            self.assertEqual(fingerprint[1][0], str(sidecar))
+            self.assertEqual(fingerprint[1], fingerprints[1])
+            self.assertEqual(media.selected_paths(uploaded.name, "", "")[1], sidecar)
             copied = media.H3LoadBridgeClip.execute(uploaded.name, "", "").result[0]
             for stored, original in zip(c.av_streams(copied["latent"]), c.av_streams(latent)):
                 torch.testing.assert_close(stored, original, rtol=0, atol=0)
@@ -243,3 +252,6 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "different MP4"):
                 media.H3LoadBridgeClip.execute(choice, "", str(moved))
             self.assertIn("Invalid file path", media.H3LoadBridgeClip.validate_inputs(choice, "../escape.mp4", ""))
+            invalid = media.H3LoadBridgeClip.validate_inputs(choice, str(uploaded) + " [output]", "")
+            self.assertIn("Invalid file path", invalid)
+            self.assertNotIn(directory, invalid)

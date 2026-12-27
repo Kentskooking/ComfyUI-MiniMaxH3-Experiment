@@ -19,6 +19,7 @@ from comfy_extras.nodes_video import CreateVideo
 
 from ..conditioning.flf_motion import H3FLFMotionContinuity
 from ..conditioning.prompt_schedule import SCHEDULE_KEY
+from ..file_io import file_errors, output_relative, staged_output
 from ..latents.bridge_clip import CATEGORY, clip_geometry, load_clip, save_bridge_clip, vae_identity
 from .bridge import H3AssembleBridge, H3PrepareBridge, bridge_context, bridge_edit
 from .continuation import audio_tick, av_streams, output_path
@@ -40,13 +41,6 @@ def pair_indices(transitions, pairing):
     if indices[-1] != transitions - 1:
         indices.append(transitions - 1)
     return indices
-
-
-def batch_path(value):
-    path = output_path(value)
-    if any(":" in part for part in path.parts[1:]):
-        raise ValueError("Choose a standard batch filename inside ComfyUI/output.")
-    return path
 
 
 def sample_window(model, positive, noise, sampler, sigmas, latent, index):
@@ -94,9 +88,8 @@ class H3FLFClipBatchSampler(io.ComfyNode):
             raise ValueError("Connect H3 FLF Continuation Schedule with Loop all off.")
         entries = schedule["entries"]
         indices = pair_indices(len(entries), pairing)
-        prefix = batch_path(filename_prefix)
+        prefix = output_path(filename_prefix)
         manifest = prefix.with_name(f"{prefix.name}_{uuid4().hex[:12]}.h3batch.json")
-        manifest.parent.mkdir(parents=True, exist_ok=True)
         record = {"format": BATCH_FORMAT, "pairing": pairing, "transitions": len(entries), "complete": False, "clips": []}
         clips, previews = [], []
         for ordinal, index in enumerate(indices):
@@ -113,13 +106,13 @@ class H3FLFClipBatchSampler(io.ComfyNode):
             paths = saved.ui["h3_clip"][0]
             record["clips"].append({"transition": index, "seed": seed, **paths})
             record["complete"] = ordinal == len(indices) - 1
-            staged = manifest.with_suffix(".tmp")
-            staged.write_text(json.dumps(record, indent=2), encoding="utf-8")
-            staged.replace(manifest)
+            with file_errors("save the clip batch manifest"), staged_output(manifest) as staged:
+                staged.write_text(json.dumps(record, indent=2), encoding="utf-8")
             previews.extend(saved.ui.get("images", []))
             del images, audio, video, sampled
         batch = {"pairing": pairing, "indices": indices, "clips": clips}
-        return io.NodeOutput(batch, str(manifest), ui={"images": previews, "animated": (True,), "h3_batch": [str(manifest)]})
+        manifest_path = output_relative(manifest)
+        return io.NodeOutput(batch, manifest_path, ui={"images": previews, "animated": (True,), "h3_batch": [manifest_path]})
 
 
 class H3LoadFLFClipBatch(io.ComfyNode):
@@ -135,13 +128,14 @@ class H3LoadFLFClipBatch(io.ComfyNode):
 
     @classmethod
     def execute(cls, manifest_path):
-        record = json.loads(batch_path(manifest_path).read_text(encoding="utf-8"))
+        with file_errors("load the clip batch manifest"):
+            record = json.loads(output_path(manifest_path).read_text(encoding="utf-8"))
         if record.get("format") != BATCH_FORMAT or not record.get("complete"):
             raise ValueError("Choose a completed H3 FLF clip batch manifest.")
         indices = pair_indices(record["transitions"], record["pairing"])
         if [item["transition"] for item in record["clips"]] != indices:
             raise ValueError("The batch manifest is missing or reordering source clips.")
-        clips = [load_clip(batch_path(item["video"]), batch_path(item["sidecar"]), False) for item in record["clips"]]
+        clips = [load_clip(output_path(item["video"]), output_path(item["sidecar"]), False) for item in record["clips"]]
         return io.NodeOutput({"pairing": record["pairing"], "indices": indices, "clips": clips})
 
 

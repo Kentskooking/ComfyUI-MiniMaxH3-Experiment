@@ -9,7 +9,9 @@ from safetensors.torch import save_file
 
 import comfy.conds
 import comfy.nested_tensor
-import folder_paths
+
+from ..file_io import file_errors, staged_output
+from .continuation import output_path
 
 
 FORMAT = "h3-euler-replay-v1"
@@ -17,30 +19,23 @@ COND_TYPES = {name: getattr(comfy.conds, name) for name in
               ("CONDRegular", "CONDNoiseShape", "CONDCrossAttn", "CONDConstant", "CONDList")}
 
 
-def output_path(value):
-    root = Path(folder_paths.get_output_directory()).resolve()
-    path = Path(value)
-    path = (path if path.is_absolute() else root / path).resolve()
-    if path == root or not path.is_relative_to(root) or ":" in str(path.relative_to(root)):
-        raise ValueError("H3 replay files must stay inside ComfyUI/output.")
-    return path
-
-
+@file_errors("create the replay folder")
 def new_run(prefix):
     path = output_path(f"{prefix}_{uuid.uuid4().hex[:12]}")
     path.mkdir(parents=True, exist_ok=False)
     return path
 
 
+@file_errors("verify the replay file")
 def sha256(path):
     with open(path, "rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+@file_errors("save replay metadata")
 def write_json(path, value):
-    temporary = path.with_suffix(".json.partial")
-    temporary.write_text(json.dumps(value, indent=2, allow_nan=False), encoding="utf-8")
-    temporary.replace(path)
+    with staged_output(path) as temporary:
+        temporary.write_text(json.dumps(value, indent=2, allow_nan=False), encoding="utf-8")
 
 
 def encode_tree(value, tensors, label="root"):
@@ -94,6 +89,7 @@ class BundleWriter:
         self.bytes = 0
         self.files = {}
 
+    @file_errors("save replay tensors")
     def save(self, name, value):
         tensors = {}
         tree = encode_tree(value, tensors)
@@ -102,17 +98,16 @@ class BundleWriter:
         if self.bytes + size > self.limit:
             raise ValueError(f"Replay storage limit exceeded ({self.limit // 1048576} MiB); select fewer capture steps or raise max_capture_mb.")
         destination = self.path / name
-        temporary = destination.with_suffix(".safetensors.partial")
-        save_file(tensors, str(temporary), metadata={"format": FORMAT, "tree": metadata})
-        if self.bytes + temporary.stat().st_size > self.limit:
-            temporary.unlink()
-            raise ValueError("Replay storage limit exceeded including the safetensors header.")
-        temporary.replace(destination)
+        with staged_output(destination) as temporary:
+            save_file(tensors, str(temporary), metadata={"format": FORMAT, "tree": metadata})
+            if self.bytes + temporary.stat().st_size > self.limit:
+                raise ValueError("Replay storage limit exceeded including the safetensors header.")
         self.bytes += destination.stat().st_size
         self.files[name] = {"bytes": destination.stat().st_size, "sha256": sha256(destination)}
         return name
 
 
+@file_errors("load replay tensors")
 def read_tensor_file(directory, name, files):
     if Path(name).name != name or not name.endswith(".safetensors"):
         raise ValueError("Invalid replay artifact filename.")
@@ -127,6 +122,7 @@ def read_tensor_file(directory, name, files):
         return decode_tree(json.loads(metadata["tree"]), {k: source.get_tensor(k) for k in source.keys()})
 
 
+@file_errors("load the replay manifest")
 def read_manifest(path):
     path = output_path(path)
     manifest = json.loads(path.read_text(encoding="utf-8"))

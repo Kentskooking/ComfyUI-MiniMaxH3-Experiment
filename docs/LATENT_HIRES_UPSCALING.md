@@ -41,9 +41,9 @@ Because multi-cycle Flow Continuation needs each cycle's finished `sigma = 0` ta
 ### Live Validation Result (Dec 25, 2026 — Blackwell PRO 5000)
 
 - **Case**: 4-image `3:4` FLF seamless loop (`length = 73`, `loop_all = True`, 238 trimmed frames / 9.92s @ 24 fps, `640x832` 0.53 MP → `1280x1664` 2.13 MP, 8-step Turbo split @ step 5 + 3 Pass 2 steps).
-- **Outputs**:
-  - 2.0 MP master: `C:\comfyui\output\video\H3_FlowHires_Test_Hires_2MP_00001_.mp4`
-  - 0.5 MP draft: `C:\comfyui\output\video\H3_FlowHires_Test_Draft_05MP_00001_.mp4`
+- **Files under the output folder**
+  - 2.0 MP master `video/H3_FlowHires_Test_Hires_2MP_00001_.mp4`
+  - 0.5 MP draft `video/H3_FlowHires_Test_Draft_05MP_00001_.mp4`
 - **Measured metrics**:
   - Pass 1 sampling: `2m 04s` (`28s / 27s / 27s / 41s`); Pass 2 sampling: `4m 22s` (`57s / 56s / 56s / 93s`); Pass 2 prep (4 full-res VAE encodes + 4× 3D-Conv upscales): `~14s`, zero Qwen reload.
   - Detail: **4.00× Laplacian variance** (`27.9 -> 111.4`), clean macro textures, zero speckle.
@@ -53,7 +53,7 @@ Because multi-cycle Flow Continuation needs each cycle's finished `sigma = 0` ta
 
 ## File & Workflow Map
 
-### Code & Unit Tests (`C:\comfyui\custom_nodes\ComfyUI-MiniMaxH3-Experiments\`)
+### Code and tests in the Git checkout
 - `sampling/flow_hires.py` — `H3ExperimentsFlowContinuationHiresPass` (`H3 Flow Continuation Hires Pass (Beta)`).
 - `sampling/video_flow_hires.py` — `H3ExperimentsVideoFlowHiresPass` (`H3 Video Flow Hires Pass (Beta)`), per-transition 2K latent hires-fix for `H3VideoFlowSampler` (`capture_split_step` + `source_frames_u8` in `conditioning/video_flow.py`).
 - `sampling/flow_continuation.py` — `H3ExperimentsFlowContinuationSampler` optional `capture_split_step`.
@@ -63,14 +63,20 @@ Because multi-cycle Flow Continuation needs each cycle's finished `sigma = 0` ta
 - `latents/hires_sidecar.py` — `H3ExperimentsSaveHiresSidecar` / `H3ExperimentsLoadHiresSidecar` for saving deferred single-clip split-step latents + Qwen cond + sigmas to disk.
 - `tests/test_flow_hires.py` (6 unit tests), `tests/test_video_flow_hires.py` (4 unit tests), and `tests/test_hires_sidecar.py` (7 unit tests).
 
-### Ready-to-Use Workflows (`C:\Users\kents\Downloads\`)
+### Example workflows
+
+The [multi-image](../example_workflows/H3_Multi_Image_Flow.json),
+[audio-reactive](../example_workflows/H3_Multi_Image_Flow_Audio_Reactive.json)
+and [multi-video](../example_workflows/H3_Multi_Video_Flow.json) examples
+include optional hires passes. See the [setup notes](../example_workflows/README.md).
+
+### Local validation workflows (not bundled)
 - `H3_Multi_Image_Flow_Audio_Reactive_HiresSwitch.json` — Built directly on `example_workflows/H3_Multi_Image_Flow_Audio_Reactive.json` with a right-hand `2K Flow Hires Add-On (Beta)` group (`ENABLE 2K UPSCALE` lazy switch, independent `Pass 2 Seed`, auto 5/11 split sync).
 - `H3_Multi_Video_Flow_2K_HiresSwitch.json` — Multi-Video Flow workflow with a right-hand `6. 2K Video Flow Hires Add-On (Beta)` panel (`0.56 MP` draft `73f` bridges → `1152x2048` 2K master anchored to original 2K clips, lazy `ENABLE 2K UPSCALE` switch, independent `Pass 2 Seed`).
 - `H3_FLF_Audio_Reactive_Switch_Upscale.json` — Single-clip FLF audio-reactive workflow with lazy 2K switch, 20-step mode toggle, and 3 independent fixed seeds.
 - `H3_FLF_Audio_Reactive_Split11.json` — Single-clip FLF audio-reactive workflow wired to `H3SaveHiresSidecar` at split step 11.
 
-### Detailed Research Artifacts
-- Conversation `dd10584d-6c1b-4887-ad79-63082cda940d` brain directory (`C:\Users\kents\.gemini\antigravity-cli\brain\dd10584d-6c1b-4887-ad79-63082cda940d\`):
-  - `h3_realstack_hiresfix_research_report.md` — full real-stack 0.4/0.5 MP → 2K ablation report & proof crops.
-  - `recon_00036_2k_master_report.md` — 2K multi-act reconstruction report.
-  - `scratch/flow_hires_inspect/` — 1:1 native crop comparison sheets from the live 4-image Flow Hires validation run.
+### Local research artifacts (not bundled)
+- `h3_realstack_hiresfix_research_report.md` — 0.4/0.5 MP to 2K ablation report and proof crops.
+- `recon_00036_2k_master_report.md` — 2K multi-act reconstruction report.
+- `scratch/flow_hires_inspect/` — native crop comparisons from the four-image validation run.

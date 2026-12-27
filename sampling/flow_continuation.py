@@ -35,6 +35,7 @@ from .continuation import (
     frame_count,
     loop_closing_window,
     offset_positions,
+    output_path,
     resize_source_masks,
     resolve_cycle_windows,
     save_state,
@@ -1505,6 +1506,8 @@ class H3FlowContinuationSampler:
             external_seed_history = True
 
         completed = state["completed_cycles"] if state else 0
+        if save_checkpoints and not external_seed_history and completed < cycles:
+            output_path(checkpoint_prefix)
 
         if kind == "regional":
             original_sources = guider.sources
@@ -1863,9 +1866,11 @@ class H3FlowContinuationSampler:
                     f"; sampling {sample_finished - sample_started:.3f}s, carry/merge {carry:.3f}s"
                 )
                 if checkpoint:
-                    line += f", checkpoint {saved:.3f}s\n{checkpoint}"
+                    line += f", checkpoint {saved:.3f}s"
                 if prompt_choices is not None:
                     line += "; prompts " + ", ".join(f"{b + 1}={ch}" for b, ch in enumerate(prompt_choices))
+                if checkpoint:
+                    line += "\n" + checkpoint
                 report.append(line)
                 logging.info("[H3 flow continuation] %s", line)
 

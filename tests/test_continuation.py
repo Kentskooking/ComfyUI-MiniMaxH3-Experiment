@@ -228,8 +228,43 @@ class ContinuationTests(unittest.TestCase):
             continuous, _, _ = self.run_cycles(2)
             for a, b in zip(resumed["samples"].tensors, continuous["samples"].tensors):
                 torch.testing.assert_close(a, b, rtol=0, atol=0)
-            self.assertIn(str(files[0]), report)
+            relative = files[0].relative_to(directory).as_posix()
+            self.assertIn(relative, report.splitlines())
+            self.assertNotIn(directory, report)
+            fingerprint = c.H3LoadContinuationState.IS_CHANGED(relative)
+            self.assertEqual(fingerprint, c.H3LoadContinuationState.IS_CHANGED(str(files[0])))
+            self.assertTrue(all(isinstance(value, int) for value in fingerprint))
+            with self.assertRaises(FileNotFoundError) as missing:
+                c.H3LoadContinuationState().load("proof/missing.safetensors")
+            self.assertNotIn(directory, str(missing.exception))
             self.assertFalse(list(Path(directory).rglob("*.tmp")))
+            self.assertFalse(list(Path(directory).rglob(".h3-*")))
+
+    def test_checkpoint_staging_cleans_up_after_interruption_without_removing_completed_files(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(c.folder_paths, "get_output_directory", return_value=directory):
+            root = Path(directory)
+            _, state, _ = self.run_cycles(1)
+            with patch.object(c.args, "disable_metadata", True):
+                saved = c.save_state(state, "proof/run", {"text": "private"}, {"workflow": {}})
+            with c.safe_open(str(root / saved), framework="pt", device="cpu") as stored:
+                self.assertEqual(set(stored.metadata()), {"format", "state"})
+
+            def interrupt(tensors, filename, metadata):
+                path = Path(filename)
+                self.assertEqual(path.parent.parent, root / "proof")
+                self.assertTrue(path.parent.name.startswith(".h3-"))
+                path.write_bytes(b"incomplete")
+                raise InterruptedError("cancelled")
+
+            with patch.object(c, "save_file", side_effect=interrupt):
+                with self.assertRaises(InterruptedError):
+                    c.save_state(state, "proof/run")
+            cancelled = c.comfy.model_management.InterruptProcessingException
+            with patch.object(c, "save_file", side_effect=cancelled):
+                with self.assertRaises(cancelled):
+                    c.save_state(state, "proof/run")
+            self.assertEqual(list((root / "proof").iterdir()), [root / saved])
+            self.assertEqual(c.H3LoadContinuationState().load(saved)[0]["frames"], state["frames"])
 
     def test_long_209_frame_chain_rounds_audio_on_absolute_clock(self):
         with patch.object(comfy.samplers.CFGGuider, "sample", autospec=True, side_effect=self.fake_sample) as sample:

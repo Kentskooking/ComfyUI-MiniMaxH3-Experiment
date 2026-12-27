@@ -70,17 +70,44 @@ class ReplayTests(unittest.TestCase):
             comfy.samplers.ksampler("euler"), self.sigmas, seed=101, disable_pbar=True)
         captured = self.capture()
         output, capture_path, _ = captured
+        self.assertTrue(capture_path.startswith("capture_"))
+        self.assertTrue((self.root / capture_path).is_file())
         self.assertEqual(captured.ui["h3_replay"][0]["capture_path"], capture_path)
         self.assertTrue(r.comparison(output["samples"], expected, 0, 0)["bit_equal"])
         for step in range(3):
-            probed = self.probe(capture_path, step=step, mode="verify", observe_modules="none", atol=0, rtol=0)
+            source = capture_path if step else str(self.root / capture_path)
+            probed = self.probe(source, step=step, mode="verify", observe_modules="none", atol=0, rtol=0)
             result, path, raw = probed
             self.assertEqual(probed.ui["h3_replay"][0]["report_path"], path)
             report = json.loads(raw)
+            self.assertTrue(path.startswith("probe_"))
+            self.assertEqual(json.loads((self.root / path).read_text()), report)
+            self.assertEqual(report["capture"], capture_path)
             self.assertTrue(report["baseline_equivalence"]["bit_equal"])
             self.assertTrue(report["continuation_equivalence"]["bit_equal"])
         self.assertFalse(self.model.patches)
         self.assertFalse(self.model.injections)
+
+    def test_file_errors_do_not_return_or_record_absolute_paths(self):
+        with self.assertRaises(FileNotFoundError) as missing:
+            bundle.read_manifest("missing/manifest.json")
+        self.assertNotIn(str(self.root), str(missing.exception))
+        with patch.object(bundle, "save_file", side_effect=PermissionError(13, "Access denied", str(self.root))):
+            with self.assertRaises(PermissionError) as denied:
+                self.capture()
+        self.assertNotIn(str(self.root), str(denied.exception))
+        manifest = json.loads(next(self.root.glob("capture_*/manifest.json")).read_text())
+        self.assertEqual(manifest["error"], "PermissionError")
+
+    def test_comfy_interruption_cleans_staging_and_marks_capture_incomplete(self):
+        cancelled = comfy.model_management.InterruptProcessingException
+        with patch.object(bundle, "save_file", side_effect=cancelled):
+            with self.assertRaises(cancelled):
+                self.capture()
+        manifest = json.loads(next(self.root.glob("capture_*/manifest.json")).read_text())
+        self.assertEqual(manifest["state"], "failed")
+        self.assertEqual(manifest["error"], cancelled.__name__)
+        self.assertFalse(list(self.root.rglob(".h3-*")))
 
     def test_observer_is_identity_and_maps_use_native_nonsquare_grid(self):
         _, capture_path, _ = self.capture()

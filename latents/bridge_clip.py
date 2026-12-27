@@ -16,6 +16,7 @@ from comfy.ldm.minimax.vae import MiniMaxH3VideoVAE
 from comfy_api.latest import InputImpl, Types, io, ui
 from comfy_extras.nodes_minimax_h3 import FPS
 
+from ..file_io import annotated_path, file_errors, file_fingerprint
 from ..sampling.continuation import STATE_FORMAT, audio_tick, av_streams, frame_count, output_path, validate_state
 
 
@@ -85,6 +86,7 @@ class H3SaveBridgeClip(io.ComfyNode):
                                 cls.hidden.prompt, cls.hidden.extra_pnginfo)
 
 
+@file_errors("save the H3 bridge clip and sidecar")
 def save_bridge_clip(video, latent, video_vae, audio_vae, filename_prefix, prompt=None, extra_pnginfo=None):
     frames, width, height = clip_geometry(latent)
     identity = [vae_identity(video_vae, MiniMaxH3VideoVAE), vae_identity(audio_vae, MiniMaxH3AudioVAE)]
@@ -101,8 +103,6 @@ def save_bridge_clip(video, latent, video_vae, audio_vae, filename_prefix, promp
 
     prefix = output_path(filename_prefix)
     root = Path(folder_paths.get_output_directory()).resolve()
-    if ":" in str(prefix.relative_to(root)):
-        raise ValueError("Choose a standard filename under ComfyUI/output.")
     prefix.parent.mkdir(parents=True, exist_ok=True)
     target = prefix.with_name(f"{prefix.name}_{uuid4().hex[:12]}.mp4")
     sidecar = target.with_suffix(CLIP_SUFFIX)
@@ -112,9 +112,9 @@ def save_bridge_clip(video, latent, video_vae, audio_vae, filename_prefix, promp
         if prompt is not None:
             metadata["prompt"] = prompt
 
-    with TemporaryDirectory(dir=target.parent) as temporary:
+    with TemporaryDirectory(prefix=".h3-", dir=target.parent) as temporary:
         staged_video = Path(temporary) / target.name
-        staged_sidecar = Path(temporary) / sidecar.name
+        staged_sidecar = Path(temporary) / "sidecar.tmp"
         video.save_to(str(staged_video), format=Types.VideoContainer.MP4,
                       codec=Types.VideoCodec.H264, metadata=metadata or None)
         verify_media(InputImpl.VideoFromFile(str(staged_video)), (frames, width, height))
@@ -134,15 +134,12 @@ def save_bridge_clip(video, latent, video_vae, audio_vae, filename_prefix, promp
                   "geometry": (frames, width, height), "video": InputImpl.VideoFromFile(str(target)),
                   "name": target.name, "vaes": identity, "endpoints": tensors["endpoints"],
                   "guides": (first_guide, last_guide)}
-    return io.NodeOutput(saved_clip, ui={**preview.as_dict(), "h3_clip": [{"video": str(target), "sidecar": str(sidecar)}]})
+    paths = {"video": target.relative_to(root).as_posix(), "sidecar": sidecar.relative_to(root).as_posix()}
+    return io.NodeOutput(saved_clip, ui={**preview.as_dict(), "h3_clip": [paths]})
 
 
 def resolve_clip_path(value, suffix, default_dir):
-    name, directory = folder_paths.annotated_filepath(value)
-    path = Path(name)
-    if not path.is_absolute() or directory is not None:
-        path = Path(folder_paths.get_annotated_filepath(value, default_dir=default_dir))
-    path = path.resolve()
+    path = annotated_path(value, default_dir)
     for get_directory, kind in ((folder_paths.get_output_directory, io.FolderType.output),
                                 (folder_paths.get_input_directory, io.FolderType.input)):
         root = Path(get_directory()).resolve()
@@ -170,6 +167,7 @@ def find_output_sidecar(video):
     return None
 
 
+@file_errors("locate the H3 clip and matching sidecar")
 def selected_paths(video_file, video_path, sidecar_path):
     value = video_path.strip() or video_file
     if value == CHOOSE_CLIP:
@@ -185,6 +183,7 @@ def selected_paths(video_file, video_path, sidecar_path):
     return path, sidecar, root, kind
 
 
+@file_errors("load the H3 bridge clip and sidecar")
 def load_clip(path, sidecar, manual):
     if not path.is_file():
         raise ValueError(f"Video file not found: {path.name}")
@@ -246,7 +245,7 @@ class H3LoadBridgeClip(io.ComfyNode):
     def validate_inputs(cls, video_file, video_path, sidecar_path):
         try:
             path, sidecar, _, _ = selected_paths(video_file, video_path, sidecar_path)
-        except ValueError as error:
+        except (ValueError, OSError) as error:
             return str(error)
         if not path.is_file():
             return f"Video file not found: {path.name}"
@@ -255,9 +254,10 @@ class H3LoadBridgeClip(io.ComfyNode):
         return True
 
     @classmethod
+    @file_errors("read the H3 bridge clip and sidecar")
     def fingerprint_inputs(cls, video_file, video_path, sidecar_path):
         path, sidecar, _, _ = selected_paths(video_file, video_path, sidecar_path)
-        return [(str(file), file.stat().st_mtime_ns, file.stat().st_size) for file in (path, sidecar)]
+        return [file_fingerprint(file) for file in (path, sidecar)]
 
     @classmethod
     def execute(cls, video_file, video_path, sidecar_path):

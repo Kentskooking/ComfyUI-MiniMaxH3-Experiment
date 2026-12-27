@@ -336,7 +336,9 @@ class FlowContinuationTests(unittest.TestCase):
                     save_checkpoints=True, checkpoint_prefix="flow_ckpt/test",
                 )
                 ckpt_path = [line for line in report1.splitlines() if line.endswith(".safetensors")][0]
-                self.assertTrue(Path(ckpt_path).exists())
+                self.assertTrue(ckpt_path.startswith("flow_ckpt/test_"))
+                self.assertNotIn(tmp, report1)
+                self.assertTrue((Path(tmp) / ckpt_path).is_file())
                 loaded_state = c.H3LoadContinuationState().load(ckpt_path)[0]
                 resumed_out, state2, _ = self.node.sample(
                     self.noise, guider, self.sigmas, self.latent(56),

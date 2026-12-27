@@ -23,7 +23,6 @@ import comfy.lora_convert
 import comfy.model_management
 import comfy.model_patcher
 import comfy.model_prefetch
-import comfy.utils
 from comfy.ldm.minimax.model import Attention, MiniMaxH3Model
 from comfy.ldm.modules.attention import AttentionTensorContainer, optimized_attention
 from comfy.patcher_extension import WrappersMP
@@ -43,6 +42,7 @@ from .bypass_lora import (
     _sigma_in_window,
     _validate_strength,
     _wrap_with_prior_injections,
+    load_lora_weights,
     resolve_lora_path,
     validate_sigma_window,
 )
@@ -392,7 +392,7 @@ def _load_h3_lora_adapters(model, lora_name):
     if not lora_name or lora_name == NONE_OPTION:
         return {}
     path = resolve_lora_path(lora_name)
-    state = comfy.utils.load_torch_file(path, safe_load=True)
+    state = load_lora_weights(path)
     if not state:
         raise ValueError(f"LoRA {lora_name!r} contains no tensors.")
     key_map = comfy.lora.model_lora_keys_unet(model.model, {})

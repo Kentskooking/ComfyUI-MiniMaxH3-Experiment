@@ -17,6 +17,7 @@ from comfy_extras.nodes_video import CreateVideo
 
 from ..conditioning.flf_motion import H3FLFMotionContinuity
 from ..conditioning.prompt_schedule import SCHEDULE_KEY
+from ..file_io import file_errors
 from ..latents.bridge_clip import CATEGORY, CLIP_SUFFIX, clip_geometry, guide_latents, load_clip, resolve_clip_path, save_bridge_clip
 from .bridge import H3AssembleBridge, H3PrepareBridge, bridge_context, bridge_edit
 from .clip_chain import H3LatentBridgeChainSampler, check_batch, pair_indices, sample_window
@@ -272,6 +273,7 @@ class H3SegmentChainSampler(io.ComfyNode):
             hidden=[io.Hidden.prompt, io.Hidden.extra_pnginfo, io.Hidden.unique_id])
 
     @classmethod
+    @file_errors("create the H3 segment review")
     def execute(cls, source_model, source_noise, source_sampler, source_sigmas, source_positive, source_latent,
                 model, noise, sampler, sigmas, clip, video_vae, audio_vae, motion_prompt, gap_frames, bind_frames,
                 editable_tail, editable_head, edit_profile, context_a_frames=39, context_b_frames=39, endpoint_inset_frames=0,
@@ -322,6 +324,7 @@ class H3SegmentReview(io.ComfyNode):
             hidden=[io.Hidden.prompt, io.Hidden.extra_pnginfo], is_output_node=True)
 
     @classmethod
+    @file_errors("update the H3 segment review")
     def execute(cls, review_data, request_json=""):
         session = review_data["session"]
         path = state_path(dict(session=session))

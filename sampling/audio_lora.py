@@ -17,7 +17,6 @@ import torch.nn.functional as F
 import comfy.lora
 import comfy.lora_convert
 import comfy.model_patcher
-import comfy.utils
 from comfy.ldm.minimax.model import FRAME_PER_TOKEN, MiniMaxH3Model
 from comfy.patcher_extension import WrappersMP
 from comfy.weight_adapter.base import WeightAdapterBase
@@ -36,6 +35,7 @@ from .bypass_lora import (
     _sigma_in_window,
     _validate_strength,
     _wrap_with_prior_injections,
+    load_lora_weights,
     resolve_lora_path,
     validate_sigma_window,
 )
@@ -743,7 +743,7 @@ class H3AudioEnvelopeLoRA(io.ComfyNode):
         preview_frames=124,
     ) -> io.NodeOutput:
         path = resolve_lora_path(lora_name)
-        state = comfy.utils.load_torch_file(path, safe_load=True)
+        state = load_lora_weights(path)
         if not state:
             raise ValueError(f"LoRA {lora_name!r} contains no tensors.")
         key_map = comfy.lora.model_lora_keys_unet(model.model, {})

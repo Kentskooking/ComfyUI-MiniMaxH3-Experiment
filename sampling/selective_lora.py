@@ -1,19 +1,17 @@
 import json
 import math
-import os
 
 import comfy.lora
 import comfy.lora_convert
-import comfy.utils
 from comfy.ldm.minimax.model import MiniMaxH3Model
 from comfy.weight_adapter.lora import LoRAAdapter
 from comfy_api.latest import io
 import folder_paths
 
 if __package__:
-    from .bypass_lora import apply_bypass_lora, is_full_sigma_range, resolve_lora_path, validate_sigma_window
+    from .bypass_lora import apply_bypass_lora, is_full_sigma_range, load_lora_weights, lora_source_id, resolve_lora_path, validate_sigma_window
 else:
-    from bypass_lora import apply_bypass_lora, is_full_sigma_range, resolve_lora_path, validate_sigma_window
+    from bypass_lora import apply_bypass_lora, is_full_sigma_range, load_lora_weights, lora_source_id, resolve_lora_path, validate_sigma_window
 
 
 NODE_ID = "H3ExperimentsSelectiveLoRA"
@@ -180,7 +178,7 @@ def validate_loaded_adapters(converted_state, loaded_patches, canonical_keys, so
 def load_selective_adapter(model, lora_name):
     canonical_keys = model_canonical_keys(model.get_model_object("diffusion_model"))
     lora_path = resolve_lora_path(lora_name)
-    state = comfy.utils.load_torch_file(lora_path, safe_load=True)
+    state = load_lora_weights(lora_path)
     key_map = comfy.lora.model_lora_keys_unet(model.model, {})
     return load_adapters_from_state(state, key_map, canonical_keys, lora_name)
 
@@ -325,8 +323,7 @@ class H3SelectiveLoRA(io.ComfyNode):
         parsed = parse_recipe(recipe_json)
         _finite_number(strength, "strength")
         lora_path = resolve_lora_path(lora_name)
-        st = os.stat(lora_path)
-        source_id = f"{lora_path}:{st.st_size}:{st.st_mtime_ns}"
+        source_id = lora_source_id(lora_path)
         adapters = load_selective_adapter(model, lora_name)
         patched, audit = apply_selective_lora(
             model,

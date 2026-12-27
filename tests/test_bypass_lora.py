@@ -255,8 +255,19 @@ class BypassLoRATests(unittest.TestCase):
                 bypass_mod.apply_bypass_lora(patcher, {key: a1}, bad, "bad")
 
         m1 = bypass_mod.apply_bypass_lora(patcher, {key: a1}, 1.0, "valid")
-        with self.assertRaisesRegex(ValueError, "No compatible LoRA weights"):
-            bypass_mod.apply_bypass_lora(m1, {"diffusion_model.blocks.999.attn.qkv_proj.weight": a1}, 1.0, "unmatched")
+        with self.assertRaisesRegex(ValueError, "No compatible LoRA weights") as unmatched:
+            bypass_mod.apply_bypass_lora(m1, {"diffusion_model.blocks.999.attn.qkv_proj.weight": a1}, 1.0, "/private/path:20:10")
+        self.assertNotIn("/private", str(unmatched.exception))
+
+    def test_lora_errors_hide_the_model_directory(self):
+        path = os.path.abspath("private/invalid.safetensors")
+        with self.assertRaises(ValueError) as invalid:
+            bypass_mod.resolve_lora_path(path)
+        self.assertNotIn("private", str(invalid.exception))
+        with patch("comfy.utils.load_torch_file", side_effect=ValueError(f"File path: {path}")):
+            with self.assertRaisesRegex(ValueError, "invalid.safetensors") as corrupt:
+                bypass_mod.load_lora_weights(path)
+        self.assertNotIn("private", str(corrupt.exception))
 
     def test_regular_patch_passthrough_and_safetensors_chaining(self):
         base = reg_tests.tiny_model()

@@ -45,6 +45,11 @@ class EmbeddingLoaderTests(unittest.TestCase):
         image = torch.zeros(1, 32, 32, 3)
         caption = "The camera moves forward."
         prefix = clip.tokenize("", images=[image])[key][0]
+        save_file({key: torch.zeros(4)}, str(folder / "wrong.safetensors"))
+        wrong, = loader.execute(clip, "wrong.safetensors", 1.0).result
+        with self.assertRaisesRegex(ValueError, "wrong.safetensors") as bad_width:
+            wrong.tokenize(caption)
+        self.assertNotIn(str(folder), str(bad_width.exception))
         original = clip.tokenize(caption, images=[image])[key][0]
         position = len(prefix)
         tokens = both.tokenize(caption, images=[image])[key][0]
@@ -140,6 +145,15 @@ class EmbeddingLoaderTests(unittest.TestCase):
         # Rejects pre-Qwen embedding file clearly
         with self.assertRaisesRegex(ValueError, "qwen3vl_32b_post"):
             loader.execute(conditioning, "pre_only.safetensors", weight=1.0)
+
+        for name in (str(folder / "post_raw.safetensors"), "../private.safetensors", r"C:\private\file.safetensors"):
+            with self.assertRaisesRegex(ValueError, "relative filename") as rejected:
+                loader.execute(conditioning, name, weight=1.0)
+            self.assertNotIn(name, str(rejected.exception))
+        with patch("comfy.utils.load_torch_file", side_effect=ValueError(f"File path: {folder}")):
+            with self.assertRaisesRegex(ValueError, "post_raw.safetensors") as unreadable:
+                loader.execute(conditioning, "post_raw.safetensors", weight=1.0)
+        self.assertNotIn(str(folder), str(unreadable.exception))
 
         # Rejects non-H3 conditioning width clearly
         wrong_cond = [[torch.zeros((1, 4, 768)), {}]]

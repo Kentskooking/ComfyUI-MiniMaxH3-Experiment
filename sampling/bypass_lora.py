@@ -6,6 +6,7 @@ import os
 import re
 
 import torch
+from safetensors import SafetensorError
 
 import comfy.lora
 import comfy.lora_convert
@@ -122,20 +123,35 @@ def _extract_sigma(transformer_options, timestep):
 
 def resolve_lora_path(lora_name):
     if not isinstance(lora_name, str) or not lora_name or lora_name.strip() != lora_name or "\x00" in lora_name:
-        raise ValueError(f"Invalid LoRA filename {lora_name!r}. Select a relative filename from ComfyUI's loras directory.")
-    if os.path.isabs(lora_name) or os.path.splitdrive(lora_name)[0] or lora_name.startswith(("/", "\\")):
-        raise ValueError(f"Arbitrary or absolute LoRA paths are not allowed: {lora_name!r}.")
+        raise ValueError("Select a relative filename from ComfyUI's loras directory.")
+    if ":" in lora_name or lora_name.startswith(("/", "\\")):
+        raise ValueError("Arbitrary or absolute LoRA paths are not allowed.")
     parts = re.split(r"[/\\]", lora_name)
     if any(part in ("", ".", "..") for part in parts):
-        raise ValueError(f"LoRA filename must not contain path traversal or empty segments: {lora_name!r}.")
+        raise ValueError("LoRA filename must not contain path traversal or empty segments.")
     full_path = folder_paths.get_full_path_or_raise("loras", lora_name)
     allowed_dirs = folder_paths.get_folder_paths("loras")
     if not any(folder_paths.is_within_directory(base_dir, full_path) for base_dir in allowed_dirs):
-        raise ValueError(f"Resolved LoRA path escapes configured loras directories: {lora_name!r}.")
+        raise ValueError("Resolved LoRA path escapes configured loras directories.")
     allowed_exts = folder_paths.folder_names_and_paths.get("loras", ((), set()))[1]
     if allowed_exts and os.path.splitext(full_path)[1].lower() not in allowed_exts:
         raise ValueError(f"Unsupported LoRA file extension for {lora_name!r}.")
     return full_path
+
+
+def load_lora_weights(path):
+    try:
+        return comfy.utils.load_torch_file(path, safe_load=True)
+    except (OSError, ValueError, SafetensorError):
+        raise ValueError(f"Cannot read LoRA {os.path.basename(path)}. Check the file and its format.") from None
+
+
+def lora_source_id(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        raise ValueError(f"Cannot access LoRA {os.path.basename(path)}.") from None
+    return f"{path}:{st.st_size}:{st.st_mtime_ns}"
 
 
 def is_full_sigma_range(start_sigma, end_sigma):
@@ -333,12 +349,12 @@ def apply_bypass_lora(model, loaded_patches, strength_model, source_id, start_si
             regular_patches[key] = patch_data
 
     if not bypass_adapters and not regular_patches:
-        raise ValueError(f"No compatible LoRA weights found in {source_id}.")
+        raise ValueError("No compatible LoRA weights found for this model.")
 
     if regular_patches and not is_full_sigma_range(start_sigma, end_sigma):
         raise ValueError(
             f"Sigma gating (start_sigma={start_sigma}, end_sigma={end_sigma}) is not supported for "
-            f"non-adapter regular patches in {source_id}."
+            "non-adapter regular patches."
         )
 
     patched = model.clone()
@@ -394,7 +410,7 @@ def apply_bypass_lora(model, loaded_patches, strength_model, source_id, start_si
 
     injections = manager.create_injections(patched.model)
     if manager.get_hook_count() == 0:
-        raise ValueError(f"None of the LoRA keys in {source_id} matched modules in this model.")
+        raise ValueError("None of the LoRA keys matched modules in this model.")
 
     wrapped = _wrap_with_prior_injections(prior_stock, injections)
     extra_tag = f"stock:{len(prior_stock)}" if prior_stock else ""
@@ -415,9 +431,8 @@ def load_bypass_lora(model, lora_name, strength_model, start_sigma=1.0, end_sigm
     if strength_model == 0.0:
         return model
     path = resolve_lora_path(lora_name)
-    st = os.stat(path)
-    source_id = f"{path}:{st.st_size}:{st.st_mtime_ns}"
-    state = comfy.utils.load_torch_file(path, safe_load=True)
+    source_id = lora_source_id(path)
+    state = load_lora_weights(path)
     if not state:
         raise ValueError(f"LoRA {lora_name!r} contains no tensors.")
     key_map = comfy.lora.model_lora_keys_unet(model.model, {})

@@ -21,6 +21,7 @@ from .continuation import (
     audio_tick,
     av_streams,
     offset_positions,
+    output_path,
     resize_source_masks,
     save_state,
     validate_state,
@@ -304,6 +305,8 @@ class H3FlowContinuationHiresPass:
             raise ValueError("H3 Flow Continuation Hires Pass does not support states started from previous_latent.")
 
         validate_state(continuation_state)
+        if save_checkpoints:
+            output_path(checkpoint_prefix)
         split_hires = continuation_state.get("split_hires")
         if not isinstance(split_hires, dict) or not split_hires.get("cycles"):
             raise ValueError(
@@ -653,9 +656,11 @@ class H3FlowContinuationHiresPass:
                     f"carry/merge {carry:.3f}s"
                 )
                 if checkpoint:
-                    line += f", checkpoint {saved:.3f}s\n{checkpoint}"
+                    line += f", checkpoint {saved:.3f}s"
                 if prompt_choices is not None:
                     line += "; prompts " + ", ".join(f"{b + 1}={ch}" for b, ch in enumerate(prompt_choices))
+                if checkpoint:
+                    line += "\n" + checkpoint
                 report.append(line)
                 logging.info("[H3 flow hires] %s", line)
 

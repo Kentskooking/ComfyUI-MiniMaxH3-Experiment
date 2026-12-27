@@ -2,7 +2,6 @@ import json
 import math
 import re
 from pathlib import Path
-from uuid import uuid4
 
 import torch
 from safetensors import safe_open
@@ -13,6 +12,7 @@ import folder_paths
 from comfy.cli_args import args
 from comfy_api.latest import io
 
+from ..file_io import annotated_path, file_errors, file_fingerprint, staged_output
 from ..sampling.continuation import STATE_FORMAT, audio_tick, av_streams, frame_count, output_path
 from .bridge_clip import CLIP_FORMAT
 
@@ -124,6 +124,7 @@ def _format_info(rel_path, frames, width, height, split_sigma, sigmas_list, cond
     return " · ".join(parts)
 
 
+@file_errors("save the H3 hires sidecar")
 def save_hires_sidecar(
     latent,
     filename_prefix="h3_hires/draft",
@@ -168,11 +169,8 @@ def save_hires_sidecar(
 
     prefix = output_path(filename_prefix)
     root = Path(folder_paths.get_output_directory()).resolve()
-    if ":" in str(prefix.relative_to(root)):
-        raise ValueError("Choose a standard filename under ComfyUI/output.")
     prefix.parent.mkdir(parents=True, exist_ok=True)
     target = _next_sidecar_path(prefix)
-    temporary = target.with_name(f".{target.name}.{uuid4().hex[:8]}.tmp")
 
     metadata = {
         "format": SIDECAR_FORMAT,
@@ -193,11 +191,8 @@ def save_hires_sidecar(
         if extra_pnginfo is not None and "workflow" in extra_pnginfo:
             metadata["workflow"] = json.dumps(extra_pnginfo["workflow"])
 
-    try:
+    with staged_output(target) as temporary:
         save_file(tensors, str(temporary), metadata=metadata)
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
 
     rel_path = target.relative_to(root).as_posix()
     if cond_count:
@@ -228,15 +223,12 @@ def save_hires_sidecar(
     return out_latent, rel_path, info
 
 
+@file_errors("locate the H3 hires sidecar")
 def resolve_sidecar_path(sidecar_file, sidecar_path):
     value = (sidecar_path or "").strip() or sidecar_file
     if not value or value == CHOOSE_SIDECAR:
         raise ValueError("Choose an H3 hires sidecar or enter its path.")
-    name, directory = folder_paths.annotated_filepath(value)
-    path = Path(name)
-    if not path.is_absolute() or directory is not None:
-        path = Path(folder_paths.get_annotated_filepath(value, default_dir=folder_paths.get_output_directory()))
-    path = path.resolve()
+    path = annotated_path(value, folder_paths.get_output_directory())
     for get_directory in (folder_paths.get_output_directory, folder_paths.get_input_directory):
         root = Path(get_directory()).resolve()
         if path.is_relative_to(root) and ":" not in str(path.relative_to(root)) and path.suffix.lower() == ".safetensors":
@@ -267,6 +259,7 @@ def list_output_sidecars():
     return [rel for _, rel in valid]
 
 
+@file_errors("load the H3 hires sidecar")
 def load_hires_sidecar(path):
     if not path.is_file():
         raise ValueError(f"H3 hires sidecar not found: {path.name}")
@@ -472,19 +465,18 @@ class H3LoadHiresSidecar(io.ComfyNode):
             return True
         try:
             path = resolve_sidecar_path(sidecar_file, sidecar_path)
-        except ValueError as error:
+        except (ValueError, OSError) as error:
             return str(error)
         if not path.is_file():
             return f"H3 hires sidecar not found: {path.name}"
         return True
 
     @classmethod
+    @file_errors("read the H3 hires sidecar")
     def fingerprint_inputs(cls, sidecar_file=CHOOSE_SIDECAR, sidecar_path=None):
         if sidecar_path is None:
             return float("NaN")
-        path = resolve_sidecar_path(sidecar_file, sidecar_path)
-        stat = path.stat()
-        return (str(path), stat.st_mtime_ns, stat.st_size)
+        return file_fingerprint(resolve_sidecar_path(sidecar_file, sidecar_path))
 
     @classmethod
     def execute(cls, sidecar_file, sidecar_path=""):

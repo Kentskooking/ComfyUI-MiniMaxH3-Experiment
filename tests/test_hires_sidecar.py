@@ -228,8 +228,8 @@ class HiresSidecarTests(unittest.TestCase):
         self.assertIs(LoadNode.validate_inputs(hs.CHOOSE_SIDECAR, None), True)
         self.assertTrue(math.isnan(LoadNode.fingerprint_inputs(hs.CHOOSE_SIDECAR, None)))
 
-        # Literal path fingerprints on (path, mtime_ns, size).
         fp1 = LoadNode.fingerprint_inputs(hs.CHOOSE_SIDECAR, rel_path)
+        self.assertTrue(all(isinstance(value, int) for value in fp1))
         os.utime(full_path, ns=(full_path.stat().st_atime_ns, full_path.stat().st_mtime_ns + 1_000_000))
         fp2 = LoadNode.fingerprint_inputs(hs.CHOOSE_SIDECAR, rel_path)
         self.assertNotEqual(fp1, fp2)

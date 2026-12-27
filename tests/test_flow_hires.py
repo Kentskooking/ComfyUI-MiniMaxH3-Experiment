@@ -166,10 +166,13 @@ class FlowHiresTests(unittest.TestCase):
         guider1.set_conds(positive)
 
         # Pass 1 at 96x64 (6x4 latent) with split capture at step 2 of 4
+        output = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(c.folder_paths, "get_output_directory", return_value=output))
         sigmas_p1 = torch.tensor([1.0, 0.90, 0.80, 0.45, 0.0])
-        p1_out, p1_state, _ = self.pass1_node.sample(
+        p1_out, p1_state, p1_report = self.pass1_node.sample(
             Noise_RandomNoise(101), guider1, sigmas_p1, latent, cycles=cycles,
             context_frames=22, locked_frames=5, solver="euler", capture_split_step=2,
+            save_checkpoints=True, checkpoint_prefix="first/run",
         )
         p1_v, p1_a = c.av_streams(p1_out)
         self.assertEqual(tuple(p1_v.shape), (1, 24, video_latent_t(124), 4, 6))
@@ -194,7 +197,18 @@ class FlowHiresTests(unittest.TestCase):
                 solver="euler",
                 audio_mode="lock_pass1",
                 reencode_keyframes=True,
+                save_checkpoints=True, checkpoint_prefix="second/run",
             )
+
+        for report, prefix, expected in ((p1_report, "first/", p1_out), (p2_report, "second/", p2_out)):
+            paths = [line for line in report.splitlines() if line.startswith(prefix)]
+            self.assertEqual(len(paths), cycles)
+            self.assertNotIn(output, report)
+            loaded = c.H3LoadContinuationState().load(paths[-1])[0]
+            self.assertNotIn("split_hires", loaded)
+            for actual, original in zip(c.av_streams(loaded["latent"]), c.av_streams(expected)):
+                torch.testing.assert_close(actual, original.cpu(), rtol=0, atol=0)
+        self.assertFalse(list(Path(output).rglob(".h3-*")))
 
         # Zero Qwen/CLIP calls during Pass 2
         self.assertEqual(len(self.clip.calls), 0)

@@ -43,6 +43,7 @@ class SegmentStorageTests(unittest.TestCase):
         return {'samples': review.comfy.nested_tensor.NestedTensor(tuple(tensors))}
 
     def test_initial_manifest_reuses_source_sidecars_and_writes_only_bridge_pieces(self):
+        self.assertTrue(all(not Path(item['sidecar']).is_absolute() for item in self.state['sources']))
         self.assert_latent_equal(storage.assemble(self.state['current'], self.path), self.full['latent'])
         self.assertFalse(list(self.path.parent.glob('*.safetensors')))
         self.assertEqual(len(self.piece_files()), 3)
@@ -181,7 +182,7 @@ class SegmentStorageTests(unittest.TestCase):
         storage.prune_unreferenced(self.path)
         self.assertTrue(unrelated.is_file())
         for source in self.sources:
-            self.assertTrue(Path(source['sidecar']).is_file())
+            self.assertTrue((self.root/source['sidecar']).is_file())
 
 
 if __name__ == '__main__':

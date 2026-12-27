@@ -1,7 +1,9 @@
 import json
+from pathlib import Path
 import struct
 
 import torch
+from safetensors import SafetensorError
 import comfy.utils
 import folder_paths
 from comfy.sd import CLIP
@@ -14,6 +16,22 @@ _PRE_QWEN_KEY = "qwen3vl_32b"
 _POST_QWEN_KEY = "qwen3vl_32b_post"
 _POST_QWEN_MEAN_KEY = "chan_mean"
 _H3_TEXT_WIDTH = 5120
+
+
+def _embedding_path(name):
+    if ":" in name or name.startswith(("/", "\\")) or ".." in name.replace("\\", "/").split("/"):
+        raise ValueError("Choose a relative filename in ComfyUI's embeddings folder.")
+    path = folder_paths.get_full_path("embeddings", name)
+    if path is None:
+        raise FileNotFoundError("Embedding not found. Select an installed embedding.")
+    return path
+
+
+def _load_embedding(path):
+    try:
+        return comfy.utils.load_torch_file(path, safe_load=True)
+    except (OSError, ValueError, SafetensorError):
+        raise ValueError(f"Cannot read embedding {Path(path).name}. Check the safetensors file.") from None
 
 
 def _safetensors_has_key(path, key):
@@ -91,10 +109,10 @@ class _H3EmbeddingTokenizer:
         token_tail = (1.0, 0) if return_word_ids else (1.0,)
         embedding_tokens = []
         for path, strength, weight in self.embeddings:
-            vectors = comfy.utils.load_torch_file(path, safe_load=True).get(key)
+            vectors = _load_embedding(path).get(key)
             if (vectors is None or vectors.ndim not in (1, 2) or vectors.shape[-1] != width
                     or vectors.numel() == 0 or not vectors.is_floating_point()):
-                raise ValueError(f"Expected {key} embedding vectors of width {width} in {path}")
+                raise ValueError(f"Expected {key} embedding vectors of width {width} in {Path(path).name}")
             rows = vectors.reshape(-1, width)
             if strength != 1.0:
                 rows = rows.float() * strength
@@ -152,7 +170,7 @@ class MiniMaxH3EmbeddingLoader(io.ComfyNode):
             raise ValueError("Connect a MiniMax H3 video CLIP to the embedding loader.")
         if not embedding_name.lower().endswith(".safetensors"):
             raise ValueError("Choose a MiniMax H3 embedding in safetensors format.")
-        path = folder_paths.get_full_path_or_raise("embeddings", embedding_name)
+        path = _embedding_path(embedding_name)
         clip = clip.clone()
         if weight != 1.0 and not isinstance(clip, _H3WeightedCLIP):
             clip = _H3WeightedCLIP(clip)
@@ -187,13 +205,13 @@ class MiniMaxH3PostQwenEmbeddingLoader(io.ComfyNode):
             return io.NodeOutput(conditioning)
         if not embedding_name.lower().endswith(".safetensors"):
             raise ValueError("Choose a MiniMax H3 post-Qwen embedding in safetensors format.")
-        path = folder_paths.get_full_path_or_raise("embeddings", embedding_name)
-        state = comfy.utils.load_torch_file(path, safe_load=True)
+        path = _embedding_path(embedding_name)
+        state = _load_embedding(path)
         vectors = state.get(_POST_QWEN_KEY)
         if (vectors is None or vectors.ndim not in (1, 2) or vectors.shape[-1] != _H3_TEXT_WIDTH
                 or vectors.numel() == 0 or not vectors.is_floating_point()):
             raise ValueError(
-                f"Expected '{_POST_QWEN_KEY}' vectors of width {_H3_TEXT_WIDTH} in {embedding_name} "
+                f"Expected '{_POST_QWEN_KEY}' vectors of width {_H3_TEXT_WIDTH} in {Path(path).name} "
                 f"(use MiniMax H3 Embedding Loader for pre-Qwen 'qwen3vl_32b' embeddings)."
             )
         rows = vectors.reshape(-1, _H3_TEXT_WIDTH)
@@ -201,7 +219,7 @@ class MiniMaxH3PostQwenEmbeddingLoader(io.ComfyNode):
             chan_mean = state.get(_POST_QWEN_MEAN_KEY)
             if chan_mean is not None:
                 if chan_mean.ndim not in (1, 2) or chan_mean.shape[-1] != _H3_TEXT_WIDTH or not chan_mean.is_floating_point():
-                    raise ValueError(f"Expected '{_POST_QWEN_MEAN_KEY}' of width {_H3_TEXT_WIDTH} in {embedding_name}.")
+                    raise ValueError(f"Expected '{_POST_QWEN_MEAN_KEY}' of width {_H3_TEXT_WIDTH} in {Path(path).name}.")
                 mean = chan_mean.reshape(1, _H3_TEXT_WIDTH).float()
                 rows = mean + float(weight) * (rows.float() - mean)
             else:

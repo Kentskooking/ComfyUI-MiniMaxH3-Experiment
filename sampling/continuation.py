@@ -16,6 +16,7 @@ import comfy.model_management
 import comfy.model_patcher
 import comfy.nested_tensor
 import comfy.utils
+from comfy.cli_args import args
 from comfy.ldm.minimax.model import FRAME_PER_TOKEN, FRAME_RESCALE, PackedLayout
 from comfy.patcher_extension import WrappersMP
 from comfy_extras.nodes_minimax_h3 import FPS, video_latent_t
@@ -24,6 +25,7 @@ import folder_paths
 from .regional_attention import H3RegionalGuider, join_conditioning, refine_sources
 from .masked_guider import H3MaskedGuider
 from ..conditioning.prompt_schedule import SCHEDULE_KEY, prepare_prompt_blends, select_prompts
+from ..file_io import file_errors, file_fingerprint, output_relative, staged_output
 
 
 STATE_FORMAT = "h3_experiments_continuation_v1"
@@ -392,8 +394,8 @@ def check_loop_suffix(history, result, context, editable_head_frames=0):
 def output_path(path):
     root = Path(folder_paths.get_output_directory()).resolve()
     resolved = (root / path).resolve()
-    if not resolved.is_relative_to(root) or resolved == root:
-        raise ValueError("H3 continuation checkpoints must stay inside the ComfyUI output folder.")
+    if not resolved.is_relative_to(root) or resolved == root or ":" in str(resolved.relative_to(root)):
+        raise ValueError("H3 files must stay inside the ComfyUI output folder.")
     return resolved
 
 
@@ -420,25 +422,23 @@ def validate_state(state):
         raise ValueError("H3 checkpoint cycle count does not match its saved timeline.")
 
 
+@file_errors("save the H3 checkpoint")
 def save_state(state, prefix, prompt=None, extra_pnginfo=None):
     validate_state(state)
     target = output_path(prefix)
     target.parent.mkdir(parents=True, exist_ok=True)
     path = target.with_name(f"{target.name}_{uuid.uuid4().hex}_cycle{state['completed_cycles']:04d}.safetensors")
-    temporary = path.with_suffix(".tmp")
     metadata = {"format": STATE_FORMAT,
                 "state": json.dumps({key: value for key, value in state.items() if key not in ("latent", "split_hires")})}
-    if prompt is not None:
-        metadata["prompt"] = json.dumps(prompt)
-    if extra_pnginfo is not None and "workflow" in extra_pnginfo:
-        metadata["workflow"] = json.dumps(extra_pnginfo["workflow"])
+    if not args.disable_metadata:
+        if prompt is not None:
+            metadata["prompt"] = json.dumps(prompt)
+        if extra_pnginfo is not None and "workflow" in extra_pnginfo:
+            metadata["workflow"] = json.dumps(extra_pnginfo["workflow"])
     video, audio = av_streams(state["latent"])
-    try:
+    with staged_output(path) as temporary:
         save_file({"video": video.cpu().contiguous(), "audio": audio.cpu().contiguous()}, str(temporary), metadata=metadata)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return str(path)
+    return output_relative(path)
 
 
 class H3LoadContinuationState:
@@ -452,11 +452,11 @@ class H3LoadContinuationState:
     CATEGORY = "MiniMax H3 Experiments/continuation"
 
     @classmethod
+    @file_errors("read the H3 checkpoint")
     def IS_CHANGED(cls, checkpoint_path):
-        path = output_path(checkpoint_path)
-        stat = path.stat()
-        return (str(path), stat.st_mtime_ns, stat.st_size)
+        return file_fingerprint(output_path(checkpoint_path))
 
+    @file_errors("load the H3 checkpoint")
     def load(self, checkpoint_path):
         path = output_path(checkpoint_path)
         with safe_open(str(path), framework="pt", device="cpu") as file:

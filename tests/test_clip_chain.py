@@ -104,9 +104,12 @@ class ClipChainTests(unittest.TestCase):
                 patch.object(media, "vae_identity", return_value=["same", 1]), \
                 patch.object(media, "guide_latents", return_value=[torch.zeros(1, 24, 1, 4, 6) for _ in range(2)]), \
                 patch.object(chain.SamplerCustomAdvanced, "execute", side_effect=sampled):
-            batch, manifest = chain.H3FLFClipBatchSampler.execute(self.fixture.patcher, self.fixture.noise,
+            saved = chain.H3FLFClipBatchSampler.execute(self.fixture.patcher, self.fixture.noise,
                 self.fixture.sampler, self.fixture.sigmas, positive, latent, None, None,
-                "separate_pairs", "test/source").result
+                "separate_pairs", "test/source")
+            batch, manifest = saved.result
+            self.assertTrue(manifest.startswith("test/source_"))
+            self.assertEqual(saved.ui["h3_batch"], [manifest])
             restored = chain.H3LoadFLFClipBatch.execute(manifest).result[0]
             self.assertEqual(seeds, [246, 248])
             self.assertEqual(anchors, [[0, 38], [0, 38]])
@@ -114,11 +117,22 @@ class ClipChainTests(unittest.TestCase):
             for original_clip, loaded in zip(batch["clips"], restored["clips"]):
                 for a, b in zip(c.av_streams(original_clip["latent"]), c.av_streams(loaded["latent"])):
                     torch.testing.assert_close(a, b, rtol=0, atol=0)
-            record = json.loads(Path(manifest).read_text())
+            manifest_file = Path(root) / manifest
+            record = json.loads(manifest_file.read_text())
+            for item in record["clips"]:
+                for field in ("video", "sidecar"):
+                    self.assertTrue(item[field].startswith("test/source_"))
+                    item[field] = str(Path(root) / item[field])
+            manifest_file.write_text(json.dumps(record))
+            legacy = chain.H3LoadFLFClipBatch.execute(str(manifest_file)).result[0]
+            self.assertEqual(legacy["indices"], [0, 2])
             record["clips"][0]["video"] = str(Path(root).parent / "outside.mp4")
-            Path(manifest).write_text(json.dumps(record))
+            manifest_file.write_text(json.dumps(record))
             with self.assertRaisesRegex(ValueError, "inside"):
                 chain.H3LoadFLFClipBatch.execute(manifest)
+            with self.assertRaises(FileNotFoundError) as missing:
+                chain.H3LoadFLFClipBatch.execute("missing.h3batch.json")
+            self.assertNotIn(root, str(missing.exception))
 
     def test_next_bridge_uses_updated_final_image_and_guide(self):
         previous = self.sources.clip(90, .2)

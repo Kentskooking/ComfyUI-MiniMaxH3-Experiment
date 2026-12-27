@@ -120,7 +120,7 @@ class SegmentReviewTests(unittest.TestCase):
         video=Path(root)/name
         sidecar=video.with_suffix('.h3.safetensors')
         storage.save_file({key: value.contiguous() for key,value in zip(('video','audio'),av_streams(latent))},str(sidecar))
-        return io.NodeOutput({**reference,'latent':latent},ui={'h3_clip':[dict(video=str(video),sidecar=str(sidecar))]})
+        return io.NodeOutput({**reference,'latent':latent},ui={'h3_clip':[dict(video=video.name,sidecar=sidecar.name)]})
 
     def test_last_source_repairs_only_last_bridge_end_and_replays_without_sampling(self):
         with TemporaryDirectory() as root, patch.object(review.folder_paths,"get_temp_directory",return_value=root), \
@@ -165,9 +165,10 @@ class SegmentReviewTests(unittest.TestCase):
                 self.assertFalse(list(path.parent.glob('*.safetensors')))
                 accepted = path.read_text()
                 request.update(id=uuid4().hex, selected=['bridge:2'])
-                with patch.object(review,'save_changes',side_effect=OSError('test disk failure')):
-                    with self.assertRaisesRegex(OSError,'test disk failure'):
+                with patch.object(review,'save_changes',side_effect=OSError(f'test disk failure: {path}')):
+                    with self.assertRaisesRegex(OSError,'update the H3 segment review') as failure:
                         review.H3SegmentReview.execute(data,json.dumps(request))
+                self.assertNotIn(str(path.parent), str(failure.exception))
                 self.assertEqual(path.read_text(),accepted)
 
     def test_partial_repair_masks_preserve_sources_and_the_opposite_half(self):

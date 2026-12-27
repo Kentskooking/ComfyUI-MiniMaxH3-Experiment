@@ -12,6 +12,7 @@ from comfy_api.latest import io
 import folder_paths
 
 from ..latents.latent_composite import composite_mask, video_stream
+from ..file_io import output_relative
 from .replay_bundle import FORMAT, BundleWriter, new_run, read_manifest, read_tensor_file, sha256, write_json
 from .replay_observer import Observation, attach_observer, select_modules
 from .selective_lora import DEFAULT_RECIPE_JSON, apply_selective_lora, load_selective_adapter, parse_recipe, resolve_lora_path, resolve_recipe
@@ -211,14 +212,15 @@ class H3ReplayCapture(io.ComfyNode):
             manifest["state"] = "complete"
             manifest["bytes"] = writer.bytes
             write_json(path / "manifest.json", manifest)
-        except Exception as exc:
-            manifest.update(state="failed", error=str(exc))
+        except (Exception, comfy.model_management.InterruptProcessingException) as exc:
+            manifest.update(state="failed", error=type(exc).__name__)
             write_json(path / "manifest.json", manifest)
             raise
         output = {k: v for k, v in latent.items() if k not in ("downscale_ratio_spacial", "downscale_ratio_temporal")}
         output["samples"] = result.to(comfy.model_management.intermediate_device())
-        return io.NodeOutput(output, str(path / "manifest.json"), json.dumps(manifest),
-            ui={"h3_replay": [{"capture_path": str(path / "manifest.json"), "state": "complete"}]})
+        capture_path = output_relative(path / "manifest.json")
+        return io.NodeOutput(output, capture_path, json.dumps(manifest),
+            ui={"h3_replay": [{"capture_path": capture_path, "state": "complete"}]})
 
 
 class H3ReplayProbe(io.ComfyNode):
@@ -264,7 +266,7 @@ class H3ReplayProbe(io.ComfyNode):
             raise ValueError("verify mode requires the original capture recipe.")
         path = new_run(output_prefix)
         writer = BundleWriter(path, max_output_mb)
-        report = {"format": "h3-replay-probe-v1", "state": "running", "capture": str(directory / "manifest.json"),
+        report = {"format": "h3-replay-probe-v1", "state": "running", "capture": output_relative(directory / "manifest.json"),
                   "capture_manifest_sha256": sha256(directory / "manifest.json"), "step": step, "mode": mode,
                   "recipe": candidate, "baseline_recipe": manifest["recipe"], "strength": manifest["strength"],
                   "lora_sha256": manifest["lora_sha256"], "files": writer.files,
@@ -302,9 +304,10 @@ class H3ReplayProbe(io.ComfyNode):
             writer.save("output.safetensors", {"samples": result})
             report.update(state="complete", bytes=writer.bytes)
             write_json(path / "report.json", report)
-        except Exception as exc:
-            report.update(state="failed", error=str(exc))
+        except (Exception, comfy.model_management.InterruptProcessingException) as exc:
+            report.update(state="failed", error=type(exc).__name__)
             write_json(path / "report.json", report)
             raise
-        return io.NodeOutput({"samples": result}, str(path / "report.json"), json.dumps(report),
-            ui={"h3_replay": [{"report_path": str(path / "report.json"), "state": "complete"}]})
+        report_path = output_relative(path / "report.json")
+        return io.NodeOutput({"samples": result}, report_path, json.dumps(report),
+            ui={"h3_replay": [{"report_path": report_path, "state": "complete"}]})

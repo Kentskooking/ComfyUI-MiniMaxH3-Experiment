@@ -3,13 +3,13 @@ from pathlib import Path
 from uuid import uuid4
 
 import torch
-from safetensors import safe_open
+from safetensors import SafetensorError, safe_open
 from safetensors.torch import save_file
 
 import comfy.nested_tensor
 import folder_paths
 
-from ..latents.bridge_clip import clip_geometry, resolve_clip_path
+from ..latents.bridge_clip import CLIP_SUFFIX, clip_geometry, resolve_clip_path
 from .continuation import av_streams
 
 
@@ -17,6 +17,9 @@ STREAMS = (("video", 2), ("audio", -1))
 
 
 def piece_path(filename, manifest_path):
+    # Saved source sidecars live in output. Only the edit pieces live beside the session manifest.
+    if filename.endswith(CLIP_SUFFIX):
+        return resolve_clip_path(filename, ".safetensors", folder_paths.get_output_directory())[0]
     root = manifest_path.parent.resolve()
     candidate = (root / filename).resolve()
     if candidate.is_relative_to(root) and candidate.suffix == ".safetensors" and ":" not in str(candidate.relative_to(root)):
@@ -122,7 +125,7 @@ def save_initial(latent, vaes, segments, references, path):
                 part.update(video=[], audio=[])
                 before = (None, None)
             saved.append(store_changes(part, before, segment_streams(streams, segment), path))
-    except OSError:
+    except (OSError, SafetensorError):
         prune_unreferenced(path)
         raise
     return dict(vaes=vaes, geometry=clip_geometry(latent), segments=saved)
@@ -138,7 +141,7 @@ def save_changes(latent, previous_latent, manifest, path, replacements):
             else:
                 part, before = segment, segment_streams(old_streams, segment)
             saved.append(store_changes(part, before, segment_streams(new_streams, segment), path))
-    except OSError:
+    except (OSError, SafetensorError):
         prune_unreferenced(path)
         raise
     return {**manifest, "segments": saved}

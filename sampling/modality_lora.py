@@ -6,7 +6,6 @@ import comfy.lora
 import comfy.lora_convert
 import comfy.model_patcher
 import comfy.ops
-import comfy.utils
 from comfy.ldm.minimax.model import MiniMaxH3Model
 from comfy.patcher_extension import WrappersMP
 from comfy.weight_adapter.base import WeightAdapterBase
@@ -14,6 +13,8 @@ from comfy.weight_adapter.bypass import BypassInjectionManager
 from comfy.weight_adapter.lora import LoRAAdapter
 from comfy_api.latest import io
 import folder_paths
+
+from .bypass_lora import load_lora_weights, resolve_lora_path
 
 
 PATCH_KEY = "h3_modality_lora"
@@ -119,8 +120,7 @@ def route_loras(model, video, audio, video_strength=1., audio_strength=1., audio
 
 
 def load_adapter(model, filename):
-    path = folder_paths.get_full_path_or_raise("loras", filename)
-    state = comfy.utils.load_torch_file(path, safe_load=True)
+    state = load_lora_weights(resolve_lora_path(filename))
     keys = comfy.lora.model_lora_keys_unet(model.model, {})
     adapter = comfy.lora.load_lora(comfy.lora_convert.convert_lora(state), keys)
     if not adapter:
