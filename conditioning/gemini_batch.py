@@ -12,7 +12,7 @@ import math
 import os
 from pathlib import Path
 import random
-from urllib.parse import quote
+import re
 from weakref import WeakKeyDictionary
 
 import aiohttp
@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 MAX_IMAGES = 100
 GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 GEMINI_API_KEY_FILENAME = "h3_gemini_api_key.txt"
+PARTNER_PAIR_FIELDS = ("prompt", "system_prompt", "thinking_level", "max_output_tokens", "seed")
 GEMINI_DIRECT_RETRYABLE_STATUS_CODES = (408, 429, 500, 502, 503, 504)
 GEMINI_DIRECT_RETRY_MAX_ATTEMPTS = 6
 GEMINI_DIRECT_RETRY_BASE_DELAY_S = 4.0
@@ -150,12 +151,15 @@ def resolve_gemini_api_key():
             return val
     key_path = Path(folder_paths.get_user_directory()) / GEMINI_API_KEY_FILENAME
     if key_path.is_file():
-        key = _parse_key_file(key_path)
+        try:
+            key = _parse_key_file(key_path)
+        except (OSError, UnicodeError):
+            raise ValueError("Cannot read the Gemini key file. Check its permissions and UTF-8 encoding.") from None
         if key:
             return key
     raise ValueError(
-        f"Missing Google AI Studio API key. Set the GEMINI_API_KEY environment variable "
-        f"(recommended) or save your key in {key_path}."
+        "Missing Google AI Studio key. Configure Bitwarden, set GEMINI_API_KEY, "
+        f"or save the key as {GEMINI_API_KEY_FILENAME} in the ComfyUI user folder."
     )
 
 
@@ -193,8 +197,9 @@ def _extract_direct_response(payload):
         feedback = payload.get("promptFeedback") or {}
         reason = feedback.get("blockReason")
         if reason:
-            msg = feedback.get("blockReasonMessage") or ""
-            raise ValueError(f"Gemini API blocked the request. Reason: {reason} ({msg})")
+            if reason not in ("SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "IMAGE_SAFETY", "MODEL_ARMOR", "JAILBREAK"):
+                reason = "OTHER"
+            raise ValueError(f"Gemini API blocked the request. Reason: {reason}.")
         raise ValueError("Gemini API returned no response candidates.")
     texts = []
     for candidate in candidates:
@@ -277,10 +282,12 @@ async def _sleep_retry_delay(delay_seconds):
 
 
 async def _call_gemini_api_direct(model_id, prompt, images, thinking_level, max_output_tokens, seed):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", model_id):
+        raise ValueError("Enter a Google AI Studio model ID without a URL or path.")
     parts = [{"text": prompt}]
     for image in images:
         parts.append(_encode_image_part(image))
-    gen_config = {"maxOutputTokens": int(max_output_tokens)}
+    gen_config = {"maxOutputTokens": int(max_output_tokens), "responseModalities": ["TEXT"]}
     if int(seed) > 0:
         gen_config["seed"] = int(seed)
     if thinking_level and str(thinking_level).upper() != "DEFAULT":
@@ -289,7 +296,8 @@ async def _call_gemini_api_direct(model_id, prompt, images, thinking_level, max_
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": gen_config,
     }
-    url = f"{GEMINI_API_BASE_URL}/{quote(model_id, safe='')}:generateContent"
+    url = f"{GEMINI_API_BASE_URL}/{model_id}:generateContent"
+    model_label = model_id if any(model_id == name for name, _ in GEMINI_DIRECT_MODELS.values()) else "custom"
     timeout = aiohttp.ClientTimeout(total=180)
     data = None
     async with _direct_concurrency_semaphore():
@@ -309,17 +317,17 @@ async def _call_gemini_api_direct(model_id, prompt, images, thinking_level, max_
                             retry_delay = _retry_delay_seconds(attempt, retry_after=retry_after)
                             logger.warning(
                                 "Google Gemini API returned HTTP %s for model '%s' (attempt %d/%d); retrying in %.1fs.",
-                                status, model_id, attempt, GEMINI_DIRECT_RETRY_MAX_ATTEMPTS, retry_delay,
+                                status, model_label, attempt, GEMINI_DIRECT_RETRY_MAX_ATTEMPTS, retry_delay,
                             )
                         else:
                             suffix = f" after {attempt} attempts" if attempt > 1 else ""
-                            raise RuntimeError(f"Google Gemini API returned HTTP {status} for model '{model_id}'{suffix}.")
+                            raise RuntimeError(f"Google Gemini API returned HTTP {status} for model '{model_label}'{suffix}.")
                 except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
                     if attempt < GEMINI_DIRECT_RETRY_MAX_ATTEMPTS:
                         retry_delay = _retry_delay_seconds(attempt)
                         logger.warning(
                             "Google Gemini request failed (%s) for model '%s' (attempt %d/%d); retrying in %.1fs.",
-                            type(exc).__name__, model_id, attempt, GEMINI_DIRECT_RETRY_MAX_ATTEMPTS, retry_delay,
+                            type(exc).__name__, model_label, attempt, GEMINI_DIRECT_RETRY_MAX_ATTEMPTS, retry_delay,
                         )
                     else:
                         suffix = f" after {attempt} attempts" if attempt > 1 else ""
@@ -393,16 +401,25 @@ def _check_schedule(hidden, count, loop_all):
             raise ValueError("Gemini and schedule counts or loop settings differ. Drop cycles on Gemini again.")
 
 
+def _partner_model_inputs():
+    from comfy_api_nodes.nodes_gemini import GeminiNodeV3
+
+    return {option.key: {field.id: field for field in option.inputs}
+            for option in GeminiNodeV3.define_schema().inputs[0].options}
+
+
 class H3GeminiFLFBatch(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         from comfy_api_nodes import nodes_gemini as gemini
 
-        # Use the installed Partner Node's model-specific thinking choices.
+        # Keep the flat token input used by saved workflows and API prompts.
+        fields = _partner_model_inputs()
+        token_limits = {name: inputs["max_output_tokens"].max for name, inputs in fields.items()}
         models = []
-        for option in gemini.GeminiNodeV3.define_schema().inputs[0].options:
-            thinking = next(field for field in option.inputs if field.id == "thinking_level")
-            models.append(io.DynamicCombo.Option(option.key, [
+        for name, inputs in fields.items():
+            thinking = inputs["thinking_level"]
+            models.append(io.DynamicCombo.Option(name, [
                 io.Combo.Input("thinking_level", options=thinking.options, default="LOW",
                                display_name="thinking level", tooltip=thinking.tooltip),
             ]))
@@ -412,12 +429,12 @@ class H3GeminiFLFBatch(io.ComfyNode):
             display_name="H3 Google Gemini FLF Batch",
             category="MiniMax H3 Experiments/continuation",
             description="Drop cycles from H3 FLF Continuation Schedule to wire the images and motion prompts. "
-                        "ComfyUI caches each pair separately. Each uncached pair uses Comfy credits, "
+                        "Sends each uncached image pair, prompt and guidance through Comfy to Gemini using Comfy credits, "
                         "including the last-to-first pair with loop all.",
             inputs=[
                 io.DynamicCombo.Input("model", options=models),
-                io.Int.Input("max_output_tokens", default=32768, min=16, max=65536,
-                             display_name="max output tokens"),
+                io.Int.Input("max_output_tokens", default=32768, min=16, max=max(token_limits.values()),
+                             display_name="max output tokens", extra_dict={"h3_token_limits": token_limits}),
                 io.Int.Input("seed", default=1255905778, min=1, max=2147483647,
                              control_after_generate=io.ControlAfterGenerate.fixed,
                              tooltip="Same seed for every pair. Gemini responses may still vary."),
@@ -441,7 +458,23 @@ class H3GeminiFLFBatch(io.ComfyNode):
         )
 
     @classmethod
+    def validate_inputs(cls, model=None, max_output_tokens=None):
+        fields = _partner_model_inputs()
+        if not model or model.get("model") not in fields:
+            return "Choose a Gemini model available in ComfyUI."
+        if max_output_tokens is None:
+            return True  # A linked integer resolves at execution.
+        name = model["model"]
+        tokens = fields[name]["max_output_tokens"]
+        if not tokens.min <= max_output_tokens <= tokens.max:
+            return f"{name} requires max_output_tokens between {tokens.min} and {tokens.max}."
+        return True
+
+    @classmethod
     def execute(cls, model, max_output_tokens, seed, image_count, shared_prompt, user_guidance=None):
+        valid = cls.validate_inputs(model, max_output_tokens)
+        if valid is not True:
+            raise ValueError(valid)
         count = int(image_count["image_count"])
         loop_all = image_count["loop_all"]
         _check_schedule(cls.hidden, count, loop_all)
@@ -486,6 +519,9 @@ class H3GeminiFLFPair(io.ComfyNode):
         from comfy_api_nodes.nodes_gemini import GeminiNodeV3
 
         schema = GeminiNodeV3.define_schema()
+        for option in schema.inputs[0].options:
+            option.inputs = [flf_image_inputs(2) if field.id == "images" else field
+                             for field in option.inputs if field.id == "images" or field.id in PARTNER_PAIR_FIELDS]
         schema.node_id = "H3ExperimentsGeminiFLFPair"
         schema.display_name = "H3 Gemini FLF Pair (Internal)"
         schema.category = "MiniMax H3 Experiments/internal"
@@ -498,8 +534,11 @@ class H3GeminiFLFPair(io.ComfyNode):
         from comfy_api_nodes.nodes_gemini import GeminiNodeV3
         from comfy_api_nodes.util import client
 
-        # Comfy keys auth and X-Comfy-Credits-Used by the current V3 class clone.
-        result = await GeminiNodeV3.execute.__func__(cls, model)
+        # The native partner node also accepts files, audio and video. This node only sends the pair.
+        pair = {key: model[key] for key in PARTNER_PAIR_FIELDS if key in model}
+        pair["model"] = model["model"]
+        pair["images"] = {key: model["images"][key][:1] for key in ("image_1", "image_2")}
+        result = await GeminiNodeV3.execute.__func__(cls, pair)
         read_credits = getattr(client, "_get_remembered_credits_used", None)
         credits = read_credits(cls) if read_credits else None
         return io.NodeOutput(_PairResult(result.result[0], get_executing_context().prompt_id, credits))
@@ -551,8 +590,8 @@ class H3GeminiFLFBatchAPI(io.ComfyNode):
             ],
             description=(
                 "Drop cycles from H3 FLF Continuation Schedule to wire the images and motion prompts. "
-                "Calls Google AI Studio directly using the configured Bitwarden key, or the environment / user "
-                "key file on installations without Bitwarden. Caches each pair independently."
+                "Sends each uncached image pair, prompt and guidance to Google AI Studio. Uses the configured "
+                "Bitwarden key, or the environment / user key file on installations without Bitwarden."
             ),
             inputs=[
                 io.DynamicCombo.Input("model", options=models),

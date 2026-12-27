@@ -1,24 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { api, app } from "./comfy_ui.mjs";
 
 let extension;
 const listeners = new Map();
-const app = {
+Object.assign(app, {
     graph: null,
     configuringGraph: false,
     registerExtension: ext => { extension = ext; },
-};
-const api = {
-    addEventListener: (event, fn) => listeners.set(event, fn),
-};
-globalThis.h3GeminiTestApp = app;
-globalThis.h3GeminiTestApi = api;
-
-const source = (await readFile(new URL("../web/gemini_batch.js", import.meta.url), "utf8"))
-    .replace('import { app } from "../../scripts/app.js";', "const app = globalThis.h3GeminiTestApp;")
-    .replace('import { api } from "../../scripts/api.js";', "const api = globalThis.h3GeminiTestApi;");
-await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+});
+api.addEventListener = (event, fn) => listeners.set(event, fn);
+await import("../web/gemini_batch.js");
 
 const flush = () => new Promise(resolve => queueMicrotask(resolve));
 const makeWidget = (name, value) => ({
@@ -560,6 +552,40 @@ test("H3ExperimentsGeminiFLFBatchAPI shares FLF sync, bypass auto-disconnect, an
 
     listeners.get("execution_cached")({ detail: { nodes: [420] } });
     assert.equal(batch.h3GeminiStatus, "3 cached · 0 generated · 0 tokens (API key)");
+});
+
+test("Partner token limits follow model changes and restored workflows without affecting API Key", async () => {
+    class Partner extends MockNode {}
+    class Direct extends MockNode {}
+    const name = "H3ExperimentsGeminiFLFBatch";
+    const limits = { "Gemini 3.8 Flash": 65536, "Gemini 4 Argon": 32768, "Gemini 4 Carbon": 32768 };
+    await extension.beforeRegisterNodeDef(Partner, {
+        name, input: { required: { max_output_tokens: ["INT", { h3_token_limits: limits }] } },
+    });
+    await extension.beforeRegisterNodeDef(Direct, { name: "H3ExperimentsGeminiFLFBatchAPI" });
+    assert.equal(Direct.prototype.h3TokenLimits, undefined);
+
+    const batch = new Partner(499, name);
+    const model = makeWidget("model", "Gemini 3.8 Flash");
+    const tokens = makeWidget("max_output_tokens", 55000);
+    tokens.options = { max: 65536 };
+    let selected;
+    model.callback = value => { selected = value; };
+    batch.widgets.push(model, tokens, makeWidget("image_count", "2"),
+        makeWidget("image_count.loop_all", false), makeWidget("shared_prompt", ""));
+    extension.nodeCreated(batch);
+    assert.equal(tokens.value, 55000);
+    model.setValue("Gemini 4 Argon");
+    assert.equal(selected, "Gemini 4 Argon");
+    assert.deepEqual([tokens.options.max, tokens.value], [32768, 32768]);
+    model.setValue("Gemini 3.8 Flash");
+    assert.deepEqual([tokens.options.max, tokens.value], [65536, 32768]);
+
+    model.value = "Gemini 4 Carbon";
+    tokens.value = 55000;
+    batch.configure({});
+    await flush();
+    assert.deepEqual([tokens.options.max, tokens.value], [32768, 32768]);
 });
 
 test("newly created batch node shrinks from 100-output initial height before graph.add", () => {

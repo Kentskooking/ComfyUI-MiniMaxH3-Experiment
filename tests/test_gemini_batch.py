@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import asynccontextmanager
+import importlib.util
 import os
 from types import SimpleNamespace
 import unittest
@@ -11,10 +12,12 @@ import torch
 
 import execution
 import nodes
+from comfy.cli_args import args
 from comfy_api.latest import io
 from comfy_api_nodes import nodes_gemini as gemini
 from comfy_api_nodes.util import client
 from comfy_extras.nodes_images import ImageFromBatch
+from comfy_extras.nodes_primitive import Int
 
 
 Batch = harness.pack.NODE_CLASS_MAPPINGS["H3ExperimentsGeminiFLFBatch"]
@@ -126,6 +129,70 @@ class GeminiBatchTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(option.inputs[0].default, "LOW")
             self.assertIn("LOW", option.inputs[0].options)
         self.assertEqual(len(schema.outputs), 100)
+
+    def test_disabled_partner_nodes_leave_direct_and_shared_nodes_registered(self):
+        spec = harness.pack.__spec__
+        disabled = importlib.util.module_from_spec(spec)
+        with patch.object(args, "disable_partner_nodes", True):
+            spec.loader.exec_module(disabled)
+        partner = {"H3ExperimentsGeminiFLFBatch", "H3ExperimentsGeminiFLFPair"}
+        for attr in ("NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"):
+            self.assertEqual(set(getattr(disabled, attr)), set(getattr(harness.pack, attr)) - partner)
+
+    async def test_partner_token_limits_follow_the_installed_native_models(self):
+        token_spec = Batch.INPUT_TYPES()["required"]["max_output_tokens"][1]
+        limits = token_spec["h3_token_limits"]
+        options = gemini.GeminiNodeV3.define_schema().inputs[0].options
+        self.assertEqual(set(limits), {option.key for option in options})
+        for option in options:
+            tokens = next(field for field in option.inputs if field.id == "max_output_tokens")
+            self.assertEqual(limits[option.key], tokens.max)
+            for value, expected in ((tokens.min - 1, False), (tokens.min, True), (tokens.max, True), (tokens.max + 1, False)):
+                with self.subTest(model=option.key, max_output_tokens=value):
+                    graph = workflow(2, False)
+                    graph["334"]["inputs"].update(model=option.key, max_output_tokens=value)
+                    valid, errors, _ = await execution.validate_inputs(str(uuid4()), graph, "334", {})
+                    self.assertEqual(valid, expected, errors)
+                    if not expected:
+                        self.assertIn("max_output_tokens", errors[0]["details"])
+
+    async def test_linked_token_limit_checked_before_any_partner_request(self):
+        limits = Batch.INPUT_TYPES()["required"]["max_output_tokens"][1]["h3_token_limits"]
+        name = min(limits, key=limits.get)
+        limit = limits[name]
+        graph = workflow(2, False)
+        graph["334"]["inputs"].update(model=name, max_output_tokens=["tokens", 0])
+        graph["tokens"] = {"class_type": "PrimitiveInt", "inputs": {"value": limit + 1}}
+        with patch.dict(nodes.NODE_CLASS_MAPPINGS, {"PrimitiveInt": Int}), \
+                patch.object(gemini, "_run_gemini_text", new_callable=AsyncMock) as request:
+            valid, errors, _ = await execution.validate_inputs(str(uuid4()), graph, "334", {})
+            self.assertTrue(valid, errors)
+            await self.run_graph(graph, error="max_output_tokens")
+            request.assert_not_called()
+
+    async def test_partner_accepts_only_prompt_settings_and_two_stills(self):
+        mod = harness.pack.conditioning.gemini_batch
+        pair = mod.H3GeminiFLFPair
+        schema = pair.define_schema()
+        schema.finalize()
+        schema.validate()
+        for option in schema.inputs[0].options:
+            fields = {field.id: field for field in option.inputs}
+            self.assertEqual(set(fields), {"images", "prompt", "thinking_level", "max_output_tokens", "seed", "system_prompt"})
+            self.assertEqual(fields["images"].template.names, ["image_1", "image_2"])
+        model = dict(model="Gemini 3.8 Flash", prompt="transition", system_prompt="describe",
+                     thinking_level="LOW", max_output_tokens=128, seed=7,
+                     images={"image_2": torch.ones(3, 1, 1, 1), "image_1": torch.zeros(2, 1, 1, 1), "image_3": object()},
+                     audio={"audio_1": object()}, video={"video_1": object()}, files=[object()], video_processing="agentic")
+        with (patch.object(mod, "resolve_gemini_api_key", side_effect=AssertionError("direct key lookup")),
+              patch.object(mod, "get_executing_context", return_value=SimpleNamespace(prompt_id="test")),
+              patch.object(gemini, "_run_gemini_text", return_value="motion") as request):
+            await pair.execute(model)
+        payload = request.await_args.kwargs
+        self.assertEqual([image.item() for image in payload["images"]], [0, 1])
+        self.assertEqual(payload["system_prompt"], "describe")
+        self.assertEqual(payload["prompt"], "transition")
+        self.assertFalse(payload["audios"] or payload["videos"] or payload["files"] or payload["video_processing"])
 
     async def test_order_and_loop_using_native_request_builder_without_network(self):
         for count, loop in [(8, False), (8, True), (2, False), (11, True), (100, True)]:
@@ -345,9 +412,14 @@ class GeminiBatchAPITests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as td:
             with patch.object(self.mod.folder_paths, "get_user_directory", return_value=td):
                 with patch.dict(os.environ, {}, clear=True):
-                    with self.assertRaisesRegex(ValueError, "GEMINI_API_KEY"):
+                    with self.assertRaisesRegex(ValueError, "GEMINI_API_KEY") as missing:
                         self.mod.resolve_gemini_api_key()
+                    self.assertNotIn(td, str(missing.exception))
                     key_file = Path(td) / self.mod.GEMINI_API_KEY_FILENAME
+                    key_file.write_bytes(b"\xffsecret")
+                    with self.assertRaisesRegex(ValueError, "UTF-8") as invalid:
+                        self.mod.resolve_gemini_api_key()
+                    self.assertNotIn(td, str(invalid.exception))
                     key_file.write_text('# comment\nGEMINI_API_KEY="AIzaFileKey123"\n', encoding="utf-8")
                     self.assertEqual(self.mod.resolve_gemini_api_key(), "AIzaFileKey123")
                 with patch.dict(os.environ, {"GOOGLE_API_KEY": "AIzaGoogleEnv"}, clear=True):
@@ -375,11 +447,21 @@ class GeminiBatchAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text, "Smooth surreal zoom into the horizon.")
         self.assertEqual(tokens, 1420)
 
-        with self.assertRaisesRegex(ValueError, "SAFETY"):
+        with self.assertRaisesRegex(ValueError, "SAFETY") as blocked:
             self.mod._extract_direct_response({
                 "candidates": [],
-                "promptFeedback": {"blockReason": "SAFETY", "blockReasonMessage": "blocked"},
+                "promptFeedback": {"blockReason": "SAFETY", "blockReasonMessage": "private prompt"},
             })
+        self.assertNotIn("private prompt", str(blocked.exception))
+
+    async def test_invalid_model_path_never_resolves_credentials_or_opens_session(self):
+        with (patch.object(self.mod, "resolve_gemini_api_key") as key,
+              patch.object(self.mod.aiohttp, "ClientSession") as session):
+            for value in ("../file", "https://example.invalid", "model?key=private", "model:other"):
+                with self.assertRaisesRegex(ValueError, "model ID"):
+                    await self.mod._call_gemini_api_direct(value, "test", [], "LOW", 100, 1)
+            key.assert_not_called()
+            session.assert_not_called()
 
     async def test_api_key_batch_caching_token_status_and_custom_model(self):
         calls = []
@@ -389,6 +471,11 @@ class GeminiBatchAPITests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(allow_redirects)
             self.assertTrue(headers.get("x-goog-api-key", "").startswith("test-key-"))
             self.assertNotIn("test-key-", url + str(json))
+            self.assertEqual(set(headers), {"x-goog-api-key"})
+            self.assertEqual(set(json), {"contents", "generationConfig"})
+            self.assertEqual(json["generationConfig"]["responseModalities"], ["TEXT"])
+            self.assertEqual(len(json["contents"]), 1)
+            self.assertEqual(len(json["contents"][0]["parts"]), 3)
             pair = tuple(json["contents"][0]["parts"][1:])
             config = json["generationConfig"].get("thinkingConfig", {})
             calls.append((url, config.get("thinkingLevel"), pair))

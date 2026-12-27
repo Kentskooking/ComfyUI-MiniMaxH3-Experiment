@@ -1,3 +1,5 @@
+from comfy.cli_args import args
+
 from .latents.latent_composite import H3LatentCompositeMasked
 from .latents.bridge_clip import H3LoadBridgeClip, H3SaveBridgeClip
 from .latents.hires_sidecar import H3LoadHiresSidecar, H3SaveHiresSidecar
@@ -191,5 +193,10 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsLoopOutputTrim": "H3 Loop Output Trim (Beta)",
     "H3ExperimentsContinuationAudioSelector": "H3 Continuation Audio Selector (Beta)",
 }
+
+if args.disable_partner_nodes:
+    for node_id in ("H3ExperimentsGeminiFLFBatch", "H3ExperimentsGeminiFLFPair"):
+        del NODE_CLASS_MAPPINGS[node_id]
+        del NODE_DISPLAY_NAME_MAPPINGS[node_id]
 
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

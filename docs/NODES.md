@@ -168,6 +168,8 @@ as independent first/last-frame jobs. Keep Loop all off; junction re-anchoring
 does not affect this sampler. Adjacent mode generates every image pair. Separate
 pairs generates 1-to-2, 3-to-4, and so on. Every generated clip is saved with its
 AV sidecar. A `.h3batch.json` manifest records ordering, filenames and seeds.
+Use the returned paths relative to ComfyUI's configured output folder. Older
+absolute paths inside that folder still work.
 Seed = source seed + zero-based transition index.
 
 **H3 FLF Seam Chain Sampler** refines alternating clips in an adjacent batch:
@@ -217,8 +219,8 @@ safetensors bundle. Probe verifies the baseline before running an intervention.
 Optional managed observers record per-module contribution maps and mask scores.
 Connect the model before the target LoRA; these nodes load it themselves.
 
-See [the replay guide](../../../docs/h3-replay-tool.md) for wiring, CLI examples,
-measurement limits and validation. Gradient attribution is not included.
+Capture and report paths are relative to ComfyUI's output folder. Paste the
+capture path directly into Probe. Gradient attribution is not included.
 
 ## H3 Selective LoRA (Beta)
 
@@ -253,7 +255,7 @@ downstream patches/guider**.
   unknown/unmapped override keys, partially matched LoRAs, and unsupported
   adapter formats (DoRA, LoHa/LoKr, diff/set, conv/mid, reshape). No persistent
   tensor caches are kept across executions.
-- **Offline static export and composition:** use
+- **Offline static export and composition:** the Git checkout includes
   `sampling/selective_lora_export.py` (`export`, `compose`, `inspect` CLI
   subcommands or importable Python functions) to bake a static recipe into a new
   ordinary `.safetensors` LoRA loadable with ComfyUI's standard LoRA loader, or
@@ -541,11 +543,16 @@ Old nodes are unchanged.
 - The report includes sampling, carry/merge and checkpoint times per cycle,
   plus preparation/refinement counts. Their host timings are not GPU profiling.
 - With `save_checkpoints`, each completed cycle writes its cumulative raw AV
-  tensors and workflow metadata to a unique safetensors file under
-  `output/h3_continuation`. Saving remains synchronous. Disk/RAM use grows with sequence length.
+  tensors to a unique safetensors file under `output/h3_continuation`.
+  ComfyUI's `--disable-metadata` omits the prompt and workflow. The resume
+  data stays in the checkpoint. Disk and RAM use grow with sequence length.
+- Continuation tensors stay in the ComfyUI backend. Temporary files for
+  individual writes use a private `.h3-*` folder beside the destination.
+  It is removed after the write or on a handled error or interruption.
+  Finished checkpoints remain available for resume.
 
 To resume, add **H3 Load Continuation State (Beta)**, paste the explicit checkpoint
-path from the report/log, and connect `resume_state`. Set `cycles` to the desired
+path from the report (relative to the output folder), and connect `resume_state`. Set `cycles` to the desired
 **total**, keeping the model, conditioning, seed, window, masks and context settings
 unchanged. A completed count at or above `cycles` only returns the saved sequence.
 The checkpoint contains latents, not model weights or encoded conditioning.
@@ -580,7 +587,16 @@ sampler as usual. There is no reverse wire to create a dependency cycle.
 
 Adjust the image count and **loop all** on the schedule. Standalone use has
 manual image count and loop controls. Defaults are Gemini 3.8 Flash, LOW,
-32,768 tokens per request and fixed seed 1255905778.
+32,768 tokens per request and fixed seed 1255905778. The maximum follows
+the selected model in ComfyUI's native Google Gemini node.
+
+Starting ComfyUI with `--disable-partner-nodes` or `--offline` disables this
+batch and its internal Partner pair. The API Key variant remains registered.
+
+The Partner node uses Comfy's authentication and media upload service.
+Each request includes the two transition images, prompt, optional guidance
+and generation settings. The H3 node accepts no extra files, audio or video
+attachments for the request. Both variants return text.
 
 ComfyUI caches each Gemini pair independently. With eight images and looping
 enabled, the first run makes eight requests. Replacing only image 8 reuses the
@@ -598,10 +614,10 @@ shows **credits unavailable**. The status stays out of saved workflows.
 ## H3 Google Gemini FLF Batch (API Key)
 
 Find it under **MiniMax H3 Experiments / continuation** (`H3ExperimentsGeminiFLFBatchAPI`).
-Identical FLF sync, independent per-pair caching, sequential lazy execution,
-and bypass/mute auto-disconnect UX as **H3 Google Gemini FLF Batch**, but calls
-Google AI Studio directly (`generativelanguage.googleapis.com`) using your own
-API key instead of ComfyUI credits — with no Comfy.org account sign-in gate.
+This variant uses the same FLF sync, pair caching and bypass controls. It can
+run uncached pairs concurrently. It posts each prompt and image pair directly
+to Google AI Studio's `generateContent` endpoint on `generativelanguage.googleapis.com`.
+The key goes in the HTTPS `x-goog-api-key` header. No tools are enabled.
 
 - **API key resolution** happens immediately before each direct HTTP request,
   after encoding the images. The optional Windows `tools.gemini_bws` provider
@@ -616,7 +632,7 @@ API key instead of ComfyUI credits — with no Comfy.org account sign-in gate.
   client/redirect errors (`3xx`, `400`, `401`, `403`, `404`) fail immediately.
 - Supports all Gemini 3 models (`Gemini 3.8 Flash`, `Gemini 3.7 Flash`,
   `Gemini 3.5 Flash`, `Gemini 3.1 Pro`, `Gemini 3.1 Flash-Lite`) plus a
-  **Custom model** option for any arbitrary Google AI Studio model ID.
+  **Custom model** option for a bare Google AI Studio model ID.
 - Footer shows per-run cached/generated pair counts and total token usage
   (e.g. **6 cached · 2 generated · 12,480 tokens (API key)**).
 - Optional **user guidance** pipe input accepts either **H3 Gemini User Guidance**

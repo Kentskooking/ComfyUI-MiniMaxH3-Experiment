@@ -297,12 +297,31 @@ function attach(batch, schedule) {
     if (isBatchNode(gemini) && gemini !== batch) refresh(gemini);
 }
 
+function syncTokenLimit(batch) {
+    if (!batch.h3TokenLimits) return;
+    const max = batch.h3TokenLimits[widget(batch, "model").value];
+    if (!max) return;
+    const tokens = widget(batch, "max_output_tokens");
+    tokens.options.max = max;
+    if (tokens.value > max) tokens.value = max;
+}
+
 // FLF already depends on these strings. Treat the reverse drag as a wiring
 // gesture only. The first forward prompt link (or saved schedule id while bypassed)
 // identifies the schedule on reload.
 function setupBatch(batch) {
     batch.addInput("cycles", "INT", { tooltip: "Drop FLF cycles here to sync images and wire the motion prompts." });
     layoutPairs(batch);
+    if (batch.h3TokenLimits) {
+        const model = widget(batch, "model");
+        const changeModel = model.callback;
+        model.callback = function () {
+            const result = changeModel?.apply(this, arguments);
+            syncTokenLimit(batch);
+            return result;
+        };
+        syncTokenLimit(batch);
+    }
     const original = batch.onConnectInput;
     batch.onConnectInput = function (index, type, output, from, slot) {
         if (this.inputs[index]?.name !== "cycles") return original?.apply(this, arguments) ?? true;
@@ -334,6 +353,7 @@ function setupBatch(batch) {
         const result = configure?.apply(this, arguments);
         this.h3LastImageCount = Number(widget(this, "image_count")?.value ?? 2);
         queueMicrotask(() => {
+            syncTokenLimit(this);
             this.h3LastImageCount = Number(widget(this, "image_count")?.value ?? 2);
             rememberMediaLinks(this);
             refresh(this);
@@ -622,6 +642,9 @@ function setupGuidance(node) {
 app.registerExtension({
     name: "H3Experiments.GeminiFLFBatch",
     async beforeRegisterNodeDef(nodeType, nodeData) {
+        if (nodeData.name === BATCH) {
+            nodeType.prototype.h3TokenLimits = nodeData.input.required.max_output_tokens[1].h3_token_limits;
+        }
         if (nodeData.name !== GUIDANCE) return;
         const restore = nodeType.prototype.configure;
         nodeType.prototype.configure = function (info) {

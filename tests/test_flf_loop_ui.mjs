@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { app } from "./comfy_ui.mjs";
 
 let extension;
-globalThis.h3LoopApp = {registerExtension: e => extension = e};
-const source = (await readFile(new URL("../web/flf_chain.js", import.meta.url), "utf8"))
-    .replace('import { app } from "../../scripts/app.js";', 'const app = globalThis.h3LoopApp;');
-await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+app.registerExtension = e => extension = e;
+await import("../web/flf_chain.js");
 
 const names = count => ["width", "height", "length", "image_count",
     ...Array.from({length: count - 1}, (_, i) => `image_count.prompt_${i + 1}`),
