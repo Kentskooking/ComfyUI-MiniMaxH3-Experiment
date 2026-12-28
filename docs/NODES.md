@@ -228,9 +228,9 @@ Replace only the target LoRA loader while keeping any upstream speed LoRA
 untouched: **Load Diffusion Model -> Speed LoRA -> H3 Selective LoRA ->
 downstream patches/guider**.
 
-- **Inputs:** `model`, `lora_name` (relative filename inside ComfyUI's `loras`
-  directory; arbitrary or traversal paths are rejected), `strength` (global
-  multiplier), `recipe_json` (JSON object with required integer `version: 1`,
+- **Inputs:** `model`, `lora_name` (a name from ComfyUI's LoRA list, including
+  models on linked storage), `strength` (global multiplier),
+  `recipe_json` (JSON object with required integer `version: 1`,
   optional `default_multiplier` defaulting to `1.0`, and optional `overrides`
   mapping exact canonical module keys to finite numbers), plus optional
   `bypass` (`False` default; enables BF16 float-bypass patching without

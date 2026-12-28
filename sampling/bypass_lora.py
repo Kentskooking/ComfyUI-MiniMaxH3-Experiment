@@ -3,7 +3,6 @@ import copy
 import hashlib
 import math
 import os
-import re
 
 import torch
 from safetensors import SafetensorError
@@ -122,21 +121,12 @@ def _extract_sigma(transformer_options, timestep):
 
 
 def resolve_lora_path(lora_name):
-    if not isinstance(lora_name, str) or not lora_name or lora_name.strip() != lora_name or "\x00" in lora_name:
-        raise ValueError("Select a relative filename from ComfyUI's loras directory.")
-    if ":" in lora_name or lora_name.startswith(("/", "\\")):
-        raise ValueError("Arbitrary or absolute LoRA paths are not allowed.")
-    parts = re.split(r"[/\\]", lora_name)
-    if any(part in ("", ".", "..") for part in parts):
-        raise ValueError("LoRA filename must not contain path traversal or empty segments.")
-    full_path = folder_paths.get_full_path_or_raise("loras", lora_name)
-    allowed_dirs = folder_paths.get_folder_paths("loras")
-    if not any(folder_paths.is_within_directory(base_dir, full_path) for base_dir in allowed_dirs):
-        raise ValueError("Resolved LoRA path escapes configured loras directories.")
-    allowed_exts = folder_paths.folder_names_and_paths.get("loras", ((), set()))[1]
-    if allowed_exts and os.path.splitext(full_path)[1].lower() not in allowed_exts:
-        raise ValueError(f"Unsupported LoRA file extension for {lora_name!r}.")
-    return full_path
+    try:
+        return folder_paths.get_full_path_or_raise("loras", lora_name)
+    except FileNotFoundError:
+        raise FileNotFoundError("LoRA not found. Select a file from ComfyUI's LoRA list.") from None
+    except (OSError, ValueError):
+        raise ValueError("Cannot resolve the selected LoRA.") from None
 
 
 def load_lora_weights(path):

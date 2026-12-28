@@ -1,11 +1,21 @@
 import math
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
+
+if os.name == "nt":
+    from _winapi import CreateJunction
 
 import test_masked_guider as harness
 import test_regional_attention as regional_tests
+from safetensors.torch import save_file
 import torch
 
 import comfy.nested_tensor
+import folder_paths
+import nodes
 from comfy.model_patcher import ModelPatcher
 from comfy.weight_adapter.lora import LoRAAdapter
 from comfy_extras.nodes_custom_sampler import Guider_Basic, Noise_RandomNoise
@@ -91,6 +101,40 @@ class AudioEnvelopeLoRATests(unittest.TestCase):
         schema = self.node.define_schema()
         schema.finalize()
         schema.validate()
+
+    def test_linked_loras_load_like_comfyui_with_audio_cfg(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "loras"
+            storage = Path(tmp) / "storage"
+            models.mkdir()
+            storage.mkdir()
+            if os.name == "nt":
+                CreateJunction(str(storage), str(models / "staged"))
+            else:
+                (models / "staged").symlink_to(storage, target_is_directory=True)
+
+            proj = self.base.diffusion_model.blocks[0].attn.qkv_proj
+            key = "diffusion_model.blocks.0.attn.qkv_proj"
+            for filename in ("turbo.safetensors", "motion.safetensors"):
+                save_file({
+                    key + ".lora_A.weight": torch.full((2, proj.in_features), 0.05),
+                    key + ".lora_B.weight": torch.full((proj.out_features, 2), 0.05),
+                }, str(storage / filename))
+            turbo = os.path.join("staged", "turbo.safetensors")
+            motion = os.path.join("staged", "motion.safetensors")
+            audio = _make_kick_audio(duration_s=1.0, hit_times=(0.4,))
+            roots = {"loras": ([str(models)], {".safetensors"})}
+            with patch.dict(folder_paths.folder_names_and_paths, roots), patch.object(folder_paths, "filename_list_cache", {}):
+                self.assertCountEqual(folder_paths.get_filename_list("loras"), [turbo, motion])
+                nodes.LoraLoaderModelOnly().load_lora_model_only(self.patcher, turbo, 1.0)
+                model = bl.H3BypassLoRA.execute(self.patcher, turbo, 1.0).result[0]
+                model, preview, _ = self.node.execute(model, audio, motion, preview_frames=22).result
+                cfg = harness.pack.NODE_CLASS_MAPPINGS["H3ExperimentsAudioCFG"]
+                model = cfg.execute(model, uncond_mode="time_reversed").result[0]
+                self.assertEqual(folder_paths.get_folder_paths("loras"), [str(models)])
+                self.assertEqual(preview.shape, (1, 360, 960, 3))
+                for stream in self._run_step(model):
+                    self.assertTrue(torch.isfinite(stream).all())
 
     def test_beat_envelope_detects_kicks_and_pools_to_h3_grid(self):
         audio = _make_kick_audio(duration_s=3.5, hit_times=(0.5, 1.5, 2.5))

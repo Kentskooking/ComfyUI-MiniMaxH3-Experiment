@@ -261,12 +261,15 @@ class BypassLoRATests(unittest.TestCase):
 
     def test_lora_errors_hide_the_model_directory(self):
         path = os.path.abspath("private/invalid.safetensors")
-        with self.assertRaises(ValueError) as invalid:
-            bypass_mod.resolve_lora_path(path)
+        with patch("folder_paths.get_full_path_or_raise", side_effect=FileNotFoundError(path)) as lookup:
+            with self.assertRaises(FileNotFoundError) as invalid:
+                bypass_mod.resolve_lora_path("invalid.safetensors")
+        lookup.assert_called_once_with("loras", "invalid.safetensors")
         self.assertNotIn("private", str(invalid.exception))
-        with patch("comfy.utils.load_torch_file", side_effect=ValueError(f"File path: {path}")):
+        with patch("comfy.utils.load_torch_file", side_effect=ValueError(f"File path: {path}")) as load:
             with self.assertRaisesRegex(ValueError, "invalid.safetensors") as corrupt:
                 bypass_mod.load_lora_weights(path)
+        load.assert_called_once_with(path, safe_load=True)
         self.assertNotIn("private", str(corrupt.exception))
 
     def test_regular_patch_passthrough_and_safetensors_chaining(self):
@@ -301,13 +304,7 @@ class BypassLoRATests(unittest.TestCase):
                 p2,
             )
 
-            def fake_get_full(kind, name):
-                if kind == "loras" and name in ("l1.safetensors", "l2.safetensors"):
-                    return os.path.join(tmpdir, name)
-                raise FileNotFoundError(name)
-
-            with patch.object(bypass_mod.folder_paths, "get_full_path_or_raise", side_effect=fake_get_full), \
-                 patch.object(bypass_mod.folder_paths, "get_folder_paths", return_value=[tmpdir]):
+            with patch.dict(bypass_mod.folder_paths.folder_names_and_paths, {"loras": ([tmpdir], {".safetensors"})}):
                 m1 = BypassLoRANode.execute(patcher, "l1.safetensors", 1.0).result[0]
                 m2 = BypassLoRANode.execute(m1, "l2.safetensors", 0.8).result[0]
                 m_gated_node = BypassLoRANode.execute(
@@ -315,9 +312,8 @@ class BypassLoRATests(unittest.TestCase):
                 ).result[0]
                 self.assertIn(bypass_mod.PATCH_KEY, m_gated_node.wrappers.get(WrappersMP.DIFFUSION_MODEL, {}))
 
-                # Path traversal must be rejected.
-                with self.assertRaises(ValueError):
-                    BypassLoRANode.execute(patcher, "../l1.safetensors", 1.0)
+                with self.assertRaises(FileNotFoundError):
+                    BypassLoRANode.execute(patcher, "missing.safetensors", 1.0)
 
         x = torch.randn(4, in_f, dtype=torch.float32)
         y_base = proj(x)

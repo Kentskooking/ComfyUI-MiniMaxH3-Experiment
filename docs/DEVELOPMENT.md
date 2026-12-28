@@ -51,7 +51,9 @@ entry point. Node schemas and their nearby implementation stay together.
   factors into one managed `additional_models` `ModelPatcher` bank per stack,
   and installs one atomic `BypassInjectionManager` injection under a
   stack-content-hashed key so repeated runs, chained loaders, and branched
-  `SplitSigmas` paths eject and re-inject cleanly.
+  `SplitSigmas` paths eject and re-inject cleanly. All H3 LoRA nodes share
+  ComfyUI's `get_full_path_or_raise("loras", name)` lookup and load weights
+  with `safe_load=True`. This supports linked model storage.
 - `sampling/custom_sigmas.py`: V3 node `H3ExperimentsCustomSigmas` providing
   preset T2V (`Max Surreal`, `Balanced`, `Safest`) and 1.0-anchored I2V
   (`Surreal`, `Safe Surreal`) sigma schedules with log-linear step interpolation
@@ -82,7 +84,7 @@ entry point. Node schemas and their nearby implementation stay together.
 - [`selective_lora.py`](../sampling/selective_lora.py): V3 node
   `H3ExperimentsSelectiveLoRA` applying exact per-module multipliers from a JSON
   recipe across all 50 main blocks and 2 separate token-refiner blocks (208
-  adapted linears). Validates `lora_name` containment via `folder_paths`, loads
+  adapted linears). Resolves `lora_name` via `folder_paths`, loads
   through native `comfy.lora_convert`/`comfy.lora`, rejects partially matched
   LoRAs, unknown override keys, and unsupported adapter formats, clones the
   incoming `ModelPatcher`, and calls `add_patches()` grouped by nonzero effective

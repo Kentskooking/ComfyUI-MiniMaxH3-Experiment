@@ -371,7 +371,7 @@ class SelectiveLoRATests(unittest.TestCase):
         v_one, a_one = run_tiny_forward(one_zero_model)
         self.assertTrue(torch.isfinite(v_one).all() and torch.isfinite(a_one).all())
 
-    def test_rejects_unknown_overrides_malformed_recipes_and_arbitrary_paths(self):
+    def test_rejects_unknown_overrides_malformed_recipes_and_non_h3_models(self):
         base = tiny_h3_model(num_layers=2, token_refiner_num_layers=2, seed=501)
         patcher = ModelPatcher(base, torch.device("cpu"), torch.device("cpu"))
         lora_sd = make_lora_state_dict(base, rank=2, alpha=None, seed=502)
@@ -416,54 +416,31 @@ class SelectiveLoRATests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sl.H3SelectiveLoRA.execute(patcher, "valid.safetensors", strength=float("nan"))
 
-        # Arbitrary / traversal / escaped paths rejected even when strength=0.
-        outside_file = self.tmp.parent / "outside_test_lora.safetensors"
-        bad_paths = [
-            "",
-            "   ",
-            "valid.safetensors\x00.txt",
-            str(self.tmp / "valid.safetensors"),
-            str(outside_file),
-            "C:valid.safetensors",
-            "/etc/passwd",
-            r"\\server\share\valid.safetensors",
-            r"..\valid.safetensors",
-            "sub/../../valid.safetensors",
-            "./valid.safetensors",
-            "sub//valid.safetensors",
-        ]
-        for bad_path in bad_paths:
-            with self.assertRaises(ValueError):
-                sl.H3SelectiveLoRA.execute(patcher, bad_path, strength=0.0)
-
-        # Non-model extension inside loras directory rejected.
-        (self.tmp / "notes.txt").write_text("not a lora", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "extension"):
-            sl.H3SelectiveLoRA.execute(patcher, "notes.txt", strength=1.0)
-
-        # Valid subdirectory filename works with both '/' and '\', while 'sub/../...' is rejected.
-        sub_dir = self.tmp / "nested"
-        sub_dir.mkdir()
-        write_lora_file(sub_dir / "in_sub.safetensors", make_lora_state_dict(base, rank=2, style="lora_down_up", seed=503))
-        folder_paths.filename_list_cache.pop("loras", None)
-        _, sub_audit = sl.H3SelectiveLoRA.execute(patcher, "nested/in_sub.safetensors", strength=1.0)
-        self.assertEqual(json.loads(sub_audit)["summary"]["loaded_modules"], 16)
-        _, sub_audit_win = sl.H3SelectiveLoRA.execute(patcher, r"nested\in_sub.safetensors", strength=1.0)
-        self.assertEqual(json.loads(sub_audit_win)["summary"]["loaded_modules"], 16)
-        with self.assertRaises(ValueError):
-            sl.H3SelectiveLoRA.execute(patcher, "nested/../nested/in_sub.safetensors", strength=1.0)
-
-        # Escaping symlink containment check rejected.
-        with patch("folder_paths.is_within_directory", return_value=False):
-            with self.assertRaisesRegex(ValueError, "escapes"):
-                sl.H3SelectiveLoRA.execute(patcher, "valid.safetensors", strength=1.0)
-
         # Non-H3 model rejected.
         fake_model = torch.nn.Module()
         fake_model.diffusion_model = torch.nn.Linear(4, 4)
         fake_patcher = ModelPatcher(fake_model, torch.device("cpu"), torch.device("cpu"))
         with self.assertRaisesRegex(ValueError, "MiniMax H3"):
             sl.H3SelectiveLoRA.execute(fake_patcher, "valid.safetensors", strength=1.0)
+
+    def test_uses_comfyui_lora_names_and_subfolders(self):
+        base = tiny_h3_model(num_layers=2, token_refiner_num_layers=2, seed=501)
+        patcher = ModelPatcher(base, torch.device("cpu"), torch.device("cpu"))
+        root = self.tmp / "loras"
+        (root / "nested").mkdir(parents=True)
+        name = os.path.join("nested", "in_sub.safetensors")
+        write_lora_file(root / name, make_lora_state_dict(base, rank=2, style="lora_down_up", seed=503))
+        (root / "notes.txt").write_text("not a lora", encoding="utf-8")
+        outside = self.tmp / "outside.safetensors"
+        outside.touch()
+        with patch.dict(folder_paths.folder_names_and_paths, {"loras": ([str(root)], {".safetensors"})}):
+            self.assertEqual(sl.H3SelectiveLoRA.define_schema().inputs[1].options, [name])
+            for selected in (name, "./nested/in_sub.safetensors"):
+                _, audit = sl.H3SelectiveLoRA.execute(patcher, selected, strength=1.0)
+                self.assertEqual(json.loads(audit)["summary"]["loaded_modules"], 16)
+            for missing in ("missing.safetensors", "../outside.safetensors", str(outside)):
+                with self.assertRaises((FileNotFoundError, ValueError)):
+                    sl.H3SelectiveLoRA.execute(patcher, missing, strength=0.0)
 
     def test_rejects_partially_matched_loras_and_unsupported_adapter_formats(self):
         base = tiny_h3_model(num_layers=2, token_refiner_num_layers=2, seed=601)
