@@ -10,7 +10,7 @@ from .sampling.segment_review import H3SegmentChainSampler, H3SegmentReview
 from .sampling.masked_guider import H3MaskedConditioningGuider
 from .sampling.regional_attention import H3RegionalAttentionGuider
 from .sampling.regional_interaction import H3RegionalInteractionGuider
-from .sampling.continuation import H3ContinuationSampler, H3LoadContinuationState
+from .sampling.continuation import H3ContinuationSampler, H3LoadContinuationState, H3SaveContinuationState
 from .sampling.flow_continuation import (
     H3FlowBridgeConditioning,
     H3FlowBridgeSampler,
@@ -103,6 +103,7 @@ NODE_CLASS_MAPPINGS = {
     "H3ExperimentsVideoFlowSampler": H3VideoFlowSampler,
     "H3ExperimentsVideoFlowHiresPass": H3VideoFlowHiresPass,
     "H3ExperimentsLoadContinuationState": H3LoadContinuationState,
+    "H3ExperimentsSaveContinuationState": H3SaveContinuationState,
     "H3ExperimentsContinuationPromptSchedule": H3ContinuationPromptSchedule,
     "H3ExperimentsContinuationI2VSchedule": H3ContinuationI2VSchedule,
     "H3ExperimentsFLFContinuationSchedule": H3FLFContinuationSchedule,
@@ -169,6 +170,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "H3ExperimentsVideoFlowSampler": "H3 Video Flow Sampler (Beta)",
     "H3ExperimentsVideoFlowHiresPass": "H3 Video Flow Hires Pass (Beta)",
     "H3ExperimentsLoadContinuationState": "H3 Load Continuation State (Beta)",
+    "H3ExperimentsSaveContinuationState": "H3 Save Continuation State (Beta)",
     "H3ExperimentsContinuationPromptSchedule": "H3 Continuation Prompt Schedule (Beta)",
     "H3ExperimentsContinuationI2VSchedule": "H3 Continuation I2V Schedule (Beta)",
     "H3ExperimentsFLFContinuationSchedule": "H3 FLF Continuation Schedule (Beta)",
