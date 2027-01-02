@@ -20,6 +20,7 @@ import comfy.utils
 from comfy.cli_args import args
 from comfy.ldm.minimax.model import FRAME_PER_TOKEN, FRAME_RESCALE, PackedLayout
 from comfy.patcher_extension import WrappersMP
+from comfy_api.latest import io
 from comfy_extras.nodes_minimax_h3 import FPS, video_latent_t
 import folder_paths
 
@@ -392,12 +393,6 @@ def check_loop_suffix(history, result, context, editable_head_frames=0):
     return tuple((a - b).abs().max().item() if a.numel() else 0. for a, b in zip(current, previous))
 
 
-# Loaded-latent registry (comfy-local): identity of latents loaded from checkpoints,
-# so the explicit save node can skip re-saving an unchanged (pass-through) state.
-# Values are weakrefs: registering a load never keeps a latent alive.
-_LOADED_LATENTS = {}
-
-
 def output_path(path):
     root = Path(folder_paths.get_output_directory()).resolve()
     resolved = (root / path).resolve()
@@ -448,6 +443,25 @@ def save_state(state, prefix, prompt=None, extra_pnginfo=None):
     return output_relative(path)
 
 
+# A pass-through resume shares the loaded samples. Extending it creates new ones.
+_LOADED_CAPTURES = weakref.WeakKeyDictionary()
+
+
+def _restore_split_captures(state, file):
+    captures = state.pop("split_hires_captures")
+    cycles = captures.get("cycles") if isinstance(captures, dict) else None
+    if not isinstance(cycles, list) or len(cycles) != state["completed_cycles"]:
+        raise ValueError("H3 checkpoint needs one split capture per completed cycle.")
+    keys = set(file.keys())
+    for i, cycle in enumerate(cycles):
+        video, audio = f"split_hires.{i}.video", f"split_hires.{i}.audio"
+        if video not in keys or audio not in keys:
+            raise ValueError(f"H3 checkpoint is missing split tensors for cycle {i + 1}.")
+        cycle.update(video=file.get_tensor(video), audio=file.get_tensor(audio))
+    state["split_hires"] = captures
+    _LOADED_CAPTURES[state["latent"]["samples"]] = (state["frames"], state["completed_cycles"])
+
+
 class H3LoadContinuationState:
     @classmethod
     def INPUT_TYPES(cls):
@@ -472,40 +486,30 @@ class H3LoadContinuationState:
                 raise ValueError("Choose a checkpoint saved by H3 Continuation Sampler (Beta).")
             state = json.loads(metadata["state"])
             state["latent"] = {"samples": comfy.nested_tensor.NestedTensor((file.get_tensor("video"), file.get_tensor("audio")))}
-            # --- Local patch (2026-12-29, comfy-local): rebuild split_hires captures if present
-            captures = state.pop("split_hires_captures", None)
-            if isinstance(captures, dict) and captures.get("cycles"):
-                keys = set(file.keys())
-                cycles = []
-                for i, cmeta in enumerate(captures["cycles"]):
-                    vk, ak = f"split_hires.{i}.video", f"split_hires.{i}.audio"
-                    if vk not in keys or ak not in keys:
-                        raise ValueError("H3 checkpoint declares split captures but is missing their tensors.")
-                    cycles.append({**cmeta, "video": file.get_tensor(vk), "audio": file.get_tensor(ak)})
-                state["split_hires"] = {**captures, "cycles": cycles}
+            if "split_hires_captures" in state:
+                _restore_split_captures(state, file)
         validate_state(state)
-        # --- Local patch (2026-12-30, comfy-local): register loaded latent so the explicit save node skips duplicates
-        samples = state["latent"]["samples"]
-        _LOADED_LATENTS[id(samples)] = (weakref.ref(samples), state["frames"], state["completed_cycles"])
         return (state,)
 
 
 def save_state_with_captures(state, prefix, prompt=None, extra_pnginfo=None):
-    """Explicit-save variant: persists split_hires captures alongside the state.
-
-    Used ONLY by H3SaveContinuationState. The automatic checkpoint path
-    (save_state) is intentionally left byte-identical to upstream.
-    """
-    validate_state(state)
     split_hires = state.get("split_hires")
     if not isinstance(split_hires, dict) or not split_hires.get("cycles"):
         raise ValueError(
-            "H3 Save Continuation State requires split captures. Set capture_split_step > 0 "
-            "(e.g. 5 for 8-step Turbo or 11 for 20-step) on the sampler and re-run before saving."
+            "Connect the H3 Flow Continuation Sampler state from a run with capture_split_step > 0."
         )
+    validate_state(state)
+    completed = state["completed_cycles"]
+    if len(split_hires["cycles"]) != completed:
+        raise ValueError("H3 Save Continuation State needs one split capture per completed cycle.")
+    seed_label = ""
+    if "last_seed" in state:
+        # Flow Continuation increments the seed once per cycle, wrapping at 64 bits.
+        seed = (state["last_seed"] - (completed - 1)) % (2**64)
+        seed_label = f"_seed{seed}"
     target = output_path(prefix)
     target.parent.mkdir(parents=True, exist_ok=True)
-    path = target.with_name(f"{target.name}_{uuid.uuid4().hex}_cycle{state['completed_cycles']:04d}.safetensors")
+    path = target.with_name(f"{target.name}{seed_label}_{uuid.uuid4().hex}_cycle{completed:04d}.safetensors")
     state_json = {key: value for key, value in state.items() if key not in ("latent", "split_hires")}
     state_json["split_hires_captures"] = {
         "capture_step": int(split_hires.get("capture_step", 0)),
@@ -530,42 +534,40 @@ def save_state_with_captures(state, prefix, prompt=None, extra_pnginfo=None):
     return output_relative(path)
 
 
-class H3SaveContinuationState:
-    OUTPUT_NODE = True  # save nodes must execute even when their output is dangling
+class H3SaveContinuationState(io.ComfyNode):
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="H3ExperimentsSaveContinuationState",
+            display_name="H3 Save Continuation State (Beta)",
+            category="MiniMax H3 Experiments/continuation",
+            description="Save a Flow Continuation draft and its split captures for a later hires pass. "
+                        "Each draft can take gigabytes. Mute this node to stop saving.",
+            inputs=[
+                io.Custom("H3_CONTINUATION_STATE").Input("continuation_state",
+                    tooltip="Connect Pass 1 from H3 Flow Continuation Sampler with capture_split_step enabled. Multi Video Flow is unsupported."),
+                io.String.Input("filename_prefix", default="h3_flow_continuation/saved_with_captures/run",
+                    tooltip="Path under ComfyUI/output. The filename includes the draft seed when available."),
+            ],
+            outputs=[io.String.Output(display_name="report")],
+            hidden=[io.Hidden.prompt, io.Hidden.extra_pnginfo],
+            is_output_node=True,
+        )
 
     @classmethod
-    def INPUT_TYPES(cls):
-        return {"required": {
-            "continuation_state": ("H3_CONTINUATION_STATE", {
-                "tooltip": "State from a continuation sampler produced with capture_split_step > 0. "
-                           "Adding this node and queueing IS the explicit save action; automatic checkpoints are unchanged."}),
-            "filename_prefix": ("STRING", {
-                "default": "h3_flow_continuation/saved_with_captures/run",
-                "tooltip": "Written under ComfyUI/output. Explicit saves use a separate prefix so they are easy to find and clean up."}),
-        }, "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO"}}
-
-    RETURN_TYPES = ("STRING",)
-    RETURN_NAMES = ("report",)
-    FUNCTION = "save"
-    CATEGORY = "MiniMax H3 Experiments/continuation"
-    DESCRIPTION = ("Explicitly save a continuation state INCLUDING split_hires captures, for deferred hires "
-                   "upscaling in a later session. Automatic checkpoints are unchanged. Files roughly double in "
-                   "size versus a normal checkpoint; save only when you intend to upscale later. Resuming a "
-                   "loaded checkpoint without changes skips the write (no duplicate files).")
-
     @file_errors("save the H3 continuation state with captures")
-    def save(self, continuation_state, filename_prefix, prompt=None, extra_pnginfo=None):
-        # --- Local patch (2026-12-30, comfy-local): skip re-saving a state unchanged from what was loaded
-        samples = continuation_state["latent"]["samples"]
-        entry = _LOADED_LATENTS.get(id(samples))
-        if entry is not None:
-            ref, frames, completed = entry
-            if ref() is samples and continuation_state.get("frames") == frames and continuation_state.get("completed_cycles") == completed:
-                return (f"State unchanged from loaded checkpoint ({frames}f, {completed} cycles); not re-saved.",)
-        rel = save_state_with_captures(continuation_state, filename_prefix, prompt, extra_pnginfo)
-        size_mb = output_path(rel).stat().st_size / 1e6
-        n = len(continuation_state["split_hires"]["cycles"])
-        return (f"Saved state + {n} split capture(s) to {rel} ({size_mb:.1f} MB)",)
+    def execute(cls, continuation_state, filename_prefix):
+        state = continuation_state
+        if state.get("video_flow"):
+            report = "Skipped save. Multi Video Flow uses transitions. Connect H3 Flow Continuation Sampler instead."
+            logging.warning(report)
+        elif _LOADED_CAPTURES.get(state["latent"]["samples"]) == (state["frames"], state["completed_cycles"]):
+            report = "State unchanged from loaded checkpoint, not re-saved."
+        else:
+            rel = save_state_with_captures(state, filename_prefix, cls.hidden.prompt, cls.hidden.extra_pnginfo)
+            size_mb = output_path(rel).stat().st_size / 1e6
+            report = f"Saved state + {state['completed_cycles']} split capture(s) to {rel} ({size_mb:.1f} MB)"
+        return io.NodeOutput(report, ui={"text": [report]})
 
 
 class H3ContinuationSampler:

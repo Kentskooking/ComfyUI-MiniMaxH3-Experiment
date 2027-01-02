@@ -38,6 +38,9 @@ Because multi-cycle Flow Continuation needs each cycle's finished `sigma = 0` ta
      - **Closing loop cycle (`loop_all=True`)**: also carries **2K Cycle 1's finished opening** on the suffix, validates `check_flow_loop_suffix`, and returns a `H3_CONTINUATION_STATE` directly compatible with `H3ExperimentsLoopOutputTrim`.
    - **`audio_mode="lock_pass1"` (default)**: locks Pass 1's finished `sigma = 0` audio across every cycle (`audio_mask = 0`, honoring Pass 1's `opening_editable_a` for `song_audio` / `loop_audio_bridge`), guaranteeing exact audio parity while still feeding clean audio conditioning to the video stream.
 
+To keep a Multi Image Flow draft across sessions, use [H3 Save Continuation State](NODES.md#h3-save-continuation-state-beta)
+on the Pass 1 branch. Automatic checkpoints only save the finished latents and resume metadata.
+
 ### Live Validation Result (Dec 25, 2026 — Blackwell PRO 5000)
 
 - **Case**: 4-image `3:4` FLF seamless loop (`length = 73`, `loop_all = True`, 238 trimmed frames / 9.92s @ 24 fps, `640x832` 0.53 MP → `1280x1664` 2.13 MP, 8-step Turbo split @ step 5 + 3 Pass 2 steps).

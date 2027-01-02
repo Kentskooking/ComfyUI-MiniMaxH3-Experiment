@@ -467,6 +467,30 @@ completely unchanged.
   a wider free/ramped audio bridge between the outer locked edges so H3 can
   musically connect the track's outgoing tail back into its opening.
 
+## H3 Save Continuation State (Beta)
+
+To keep drafts across rerolls or restarts, add **H3 Save Continuation State**
+under **MiniMax H3 Experiments / continuation**. Connect the sampler's
+`continuation_state` output (`pass1_state` in the Multi Image Flow examples).
+Enable `capture_split_step` before drafting. The examples already select step
+5 for Turbo or 11 for base. Leave `save_checkpoints` off unless you also need
+per-cycle recovery.
+
+Each new draft writes one `.safetensors` file with the final video and audio
+latents and every split capture. Files can reach gigabytes. Mute the saver to stop
+writing. Its `report` gives the path and size. The default folder is
+`output/h3_flow_continuation/saved_with_captures/`. Match the seed in the
+filename to the draft. An unchanged loaded state won't be saved twice.
+Multi Video Flow states are skipped with a warning.
+
+To upscale later, reopen the matching workflow with its source images,
+conditioning and Pass 2 settings. Paste the output-relative file path into
+**H3 Load Continuation State** and connect its output to `pass1_state` on
+**H3 Flow Hires Upscaler (2K)**. Enable the 2K group, select **Save 2K Hires
+Video** and use **Queue Selected Output Nodes**. Running the whole graph can
+also trigger the draft and its saver. Ordinary checkpoints lack the split
+captures required for this step.
+
 ## H3 Flow Bridge Sampler & Conditioning (Beta)
 
 **H3 Flow Bridge Sampler (Beta)** (`H3ExperimentsFlowBridgeSampler`) and
